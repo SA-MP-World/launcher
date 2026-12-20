@@ -1,10 +1,12 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("sampLauncher", {
+  finishSplash: () => ipcRenderer.invoke("finish-splash"),
   getServers: () => ipcRenderer.invoke("get-servers"),
   addServer: (host, port) => ipcRenderer.invoke("add-server", { host, port }),
   removeServer: (host, port) => ipcRenderer.invoke("remove-server", { host, port }),
   getServerStatus: (host, port) => ipcRenderer.invoke("get-server-status", { host, port }),
+  getServerArtwork: (host, port) => ipcRenderer.invoke("get-server-artwork", { host, port }),
   getServerPlayers: (host, port) => ipcRenderer.invoke("get-server-players", { host, port }),
   openExternalUrl: (url) => ipcRenderer.invoke("open-external-url", { url }),
   onUpdateAvailable: (callback) =>

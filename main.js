@@ -8,6 +8,8 @@ const crypto = require("crypto");
 const { Client: DiscordRpcClient } = require("@xhayper/discord-rpc");
 const { createExtractorFromFile } = require("node-unrar-js");
 const AdmZip = require("adm-zip");
+const { nativeImage } = require("electron");
+const { applySplash } = require("./splash");
 
 const CLEO_DOWNLOAD_URL = "https://raw.githubusercontent.com/derrick0930/mods-saworld/refs/heads/main/cleo.rar";
 const CLEO_FOLDER_NAME = "CLEO";
@@ -378,6 +380,52 @@ async function fetchServerPlayers(host, port) {
   return { connected: true, players: short, detailed: false };
 }
 
+// Logo & banner server open.mp (query opcode "o").
+// Server SA-MP biasa tidak membalas opcode ini, jadi hasilnya null.
+const ARTWORK_CACHE_MS = 5 * 60 * 1000;
+const ARTWORK_RETRY_MS = 60 * 1000;
+const MAX_ARTWORK_URL_LENGTH = 160;
+const artworkCache = new Map();
+
+function parseExtraInfo(body) {
+  let offset = 0;
+  function readString(maxLength) {
+    if (offset + 4 > body.length) return null;
+    const length = body.readUInt32LE(offset);
+    offset += 4;
+    if (length > maxLength || offset + length > body.length) return null;
+    const value = body.toString("utf8", offset, offset + length);
+    offset += length;
+    return value;
+  }
+
+  const discord = readString(50);
+  const bannerLight = discord === null ? null : readString(MAX_ARTWORK_URL_LENGTH);
+  const bannerDark = bannerLight === null ? null : readString(MAX_ARTWORK_URL_LENGTH);
+  if (bannerDark === null) return null;
+  // Logo baru ada di server open.mp yang lebih baru.
+  const logo = readString(MAX_ARTWORK_URL_LENGTH) || "";
+
+  const clean = (url) => (/^https?:\/\/\S+$/i.test(url.trim()) ? url.trim() : "");
+  return { logo: clean(logo), bannerLight: clean(bannerLight), bannerDark: clean(bannerDark) };
+}
+
+async function fetchServerArtwork(host, port) {
+  const key = host + ":" + port;
+  const cached = artworkCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.data;
+  }
+
+  const result = await sendSampQuery(host, port, "o");
+  const data = result ? parseExtraInfo(result.body) : null;
+  artworkCache.set(key, {
+    data: data,
+    expiresAt: Date.now() + (data ? ARTWORK_CACHE_MS : ARTWORK_RETRY_MS)
+  });
+  return data;
+}
+
 const KNOWN_RULE_KEYS = ["mapname", "version", "weburl", "weather", "worldtime", "lagcomp"];
 
 function extractCustomRules(rules) {
@@ -424,8 +472,8 @@ async function fetchServerStatus(host, port) {
 const DISCORD_CLIENT_ID = "1522511223940186253";
 const DISCORD_SERVER_URL = "https://discord.gg/b5wrXeehTm";
 const DISCORD_DOWNLOAD_URL = "https://github.com/SA-MP-World/launcher/releases";
-const DISCORD_LOGO_URL = "https://raw.githubusercontent.com/SA-MP-World/launcher/refs/heads/main/assets/logo.png";
-const DISCORD_LOGO_SMALL = "https://i.imgur.com/NWUGCLE.png";
+// Gambar kecil presence. Gambar besar = logo server (hanya server open.mp yang punya); tanpa logo server, tanpa ikon.
+const DISCORD_LOGO_SMALL = "https://i.imgur.com/MgfTZiJ.png";
 const DISCORD_ID_PATTERN = /^\d{15,25}$/;
 
 const UPDATE_CHECK_REPO_OWNER = "SA-MP-World";
@@ -537,6 +585,12 @@ let discordReady = false;
 let discordConfigured = false;
 let discordLastError = "";
 let activityStartTimestamp = null;
+let lastActivityArgs = null; // argumen terakhir setDiscordPlayingActivity, untuk dipulihkan saat toggle ON
+let discordClearedByToggle = false;
+let playerMissCount = 0; // berapa kali berturut-turut pemain tidak ada di daftar server
+let activityAnnounced = false;
+let discordGateWarned = false;
+const DISCORD_PLAYER_MISS_LIMIT = 3; // satu query UDP yang meleset tidak boleh menghapus presence
 let discordRetryTimer = null;
 
 let activeSession = null;
@@ -600,8 +654,44 @@ function initDiscordRpc() {
   }, 20000);
 }
 
+// Logo server open.mp untuk presence. Mengembalikan string URL, "" (server tidak punya logo / bukan open.mp),
+// atau undefined (belum diketahui; kueri dijalankan di latar belakang lalu presence diperbarui).
+// Data kedaluwarsa tetap dipakai selagi diperbarui agar gambar tidak berkedip.
+let artworkRefreshKey = "";
+function getServerLogoForPresence(host, port) {
+  const key = host + ":" + port;
+  const entry = artworkCache.get(key);
+  if (!entry || Date.now() >= entry.expiresAt) {
+    if (artworkRefreshKey !== key) {
+      artworkRefreshKey = key;
+      fetchServerArtwork(host, port).catch(() => null).then(() => {
+        artworkRefreshKey = "";
+        if (lastActivityArgs && lastActivityArgs[0] === host && lastActivityArgs[1] === port) {
+          setDiscordPlayingActivity(...lastActivityArgs);
+        }
+      });
+    }
+  }
+  if (!entry) return undefined;
+  const logo = entry.data && typeof entry.data.logo === "string" ? entry.data.logo : "";
+  try {
+    const parsed = new URL(logo);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname ? logo : "";
+  } catch (err) {
+    return "";
+  }
+}
+
 function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPlayers) {
+  lastActivityArgs = [host, port, serverName, onlinePlayers, maxPlayers];
   if (!discordReady || !discordClient || !discordClient.user) {
+    if (!discordGateWarned) {
+      discordGateWarned = true;
+      writeLog("WARN", "Discord Rich Presence belum bisa diatur: launcher belum terhubung ke aplikasi Discord (pastikan Discord desktop berjalan).");
+    }
+    return;
+  }
+  if (!readConfig().discordRpcEnabled) {
     return;
   }
 
@@ -620,13 +710,17 @@ function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPla
     instance: false
   };
 
-  const trimmedLogoUrl = (DISCORD_LOGO_URL || "").trim();
-  const trimmedLogoSmall = (DISCORD_LOGO_SMALL || "").trim();
-  if (trimmedLogoUrl.indexOf("https://") === 0) {
-    activityPayload.largeImageKey = trimmedLogoUrl;
-    activityPayload.largeImageText = "SA:MP World";
-    activityPayload.smallImageKey = trimmedLogoSmall;
-    activityPayload.smallImageText = safeOnline + "/" + safeMax + " Players";
+  // Gambar besar: logo server dari open.mp. Server SA-MP biasa tidak punya, jadi tanpa gambar sama sekali.
+  // Gambar kecil hanya tampil di Discord bersama gambar besar, jadi hanya dikirim saat logo server ada.
+  const serverLogo = getServerLogoForPresence(host, port);
+  const smallLogo = (DISCORD_LOGO_SMALL || "").trim();
+  if (serverLogo) {
+    activityPayload.largeImageKey = serverLogo;
+    activityPayload.largeImageText = safeServerName.length >= 2 ? safeServerName.slice(0, 128) : "Server";
+    if (smallLogo.indexOf("https://") === 0) {
+      activityPayload.smallImageKey = smallLogo;
+      activityPayload.smallImageText = ("SA:MP World - " + safeOnline + "/" + safeMax + " Players").slice(0, 128);
+    }
   }
 
   const buttons = [];
@@ -643,7 +737,12 @@ function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPla
     activityPayload.buttons = buttons;
   }
 
-  discordClient.user.setActivity(activityPayload).catch((err) => {
+  discordClient.user.setActivity(activityPayload).then(() => {
+    if (!activityAnnounced) {
+      activityAnnounced = true;
+      writeLog("INFO", "Discord Rich Presence diatur: " + safeServerName + " (" + host + ":" + port + ")");
+    }
+  }).catch((err) => {
     writeLog("ERROR", "Gagal mengatur Discord activity: " + err.message);
   });
 }
@@ -654,27 +753,43 @@ function startDiscordActivityAutoRefresh() {
   }
 
   activityRefreshTimer = setInterval(async () => {
+    // Pengaturan bisa diubah dari menu pause di dalam game.
+    if (!readConfig().discordRpcEnabled) {
+      if (!discordClearedByToggle && discordReady && discordClient && discordClient.user) {
+        discordClearedByToggle = true; // hapus sekali saja agar tidak menambah batas laju Discord
+        writeLog("INFO", "Discord Rich Presence dimatikan dari game: status dihapus.");
+        discordClient.user.clearActivity().catch((err) => writeLog("ERROR", "Gagal menghapus Discord activity: " + err.message));
+      }
+    } else if (discordClearedByToggle) {
+      discordClearedByToggle = false;
+      writeLog("INFO", "Discord Rich Presence diaktifkan lagi dari game: " + (lastActivityArgs ? "status dikirim ulang." : "belum ada data status untuk dikirim."));
+      if (lastActivityArgs) setDiscordPlayingActivity(...lastActivityArgs); // langsung, tanpa menunggu query server
+    }
+
     if (!activeSession) {
       clearInterval(activityRefreshTimer);
       activityRefreshTimer = null;
       return;
     }
 
-    const status = await fetchServerStatus(activeSession.host, activeSession.port);
+    const session = activeSession; // sesi bisa di-null-kan saat menunggu jaringan
+    const status = await fetchServerStatus(session.host, session.port);
+    if (activeSession !== session) return;
     if (status) {
-      setDiscordPlayingActivity(activeSession.host, activeSession.port, status.serverName, status.online, status.max);
+      setDiscordPlayingActivity(session.host, session.port, status.serverName, status.online, status.max);
     }
 
-    if (!activeSession.playerName) {
+    if (!session.playerName) {
       return;
     }
 
-    const playersResult = await fetchServerPlayers(activeSession.host, activeSession.port);
+    const playersResult = await fetchServerPlayers(session.host, session.port);
+    if (activeSession !== session) return;
     if (!playersResult || !playersResult.connected) {
       return;
     }
 
-    const normalizedPlayerName = activeSession.playerName.toLowerCase();
+    const normalizedPlayerName = session.playerName.toLowerCase();
     const isPlayerListed =
       Array.isArray(playersResult.players) &&
       playersResult.players.some(
@@ -682,18 +797,31 @@ function startDiscordActivityAutoRefresh() {
       );
 
     if (isPlayerListed) {
+      if (!hasSeenPlayerOnline) {
+        writeJoinedFlag(); // beri tahu DLL game: pemain sudah masuk server, overlay splash boleh ditutup
+      }
       hasSeenPlayerOnline = true;
+      playerMissCount = 0;
       return;
     }
 
     if (hasSeenPlayerOnline) {
-      writeLog("INFO", activeSession.playerName + " sudah tidak terdaftar di server, menghapus Discord Rich Presence.");
+      // Daftar pemain bisa kosong/tidak lengkap (mis. server dengan >100 pemain). Itu bukan tanda pemain keluar.
+      const onlineCount = status && typeof status.online === "number" ? status.online : -1;
+      if (onlineCount < 0 || playersResult.players.length < onlineCount - 1) {
+        return;
+      }
+      playerMissCount++;
+      if (playerMissCount < DISCORD_PLAYER_MISS_LIMIT) {
+        return; // mungkin hanya query yang meleset
+      }
+      writeLog("INFO", session.playerName + " sudah tidak terdaftar di server, menghapus Discord Rich Presence.");
       clearDiscordActivity();
       return;
     }
 
     if (sessionJoinedAt && Date.now() - sessionJoinedAt >= DISCORD_JOIN_GRACE_PERIOD_MS) {
-      writeLog("INFO", activeSession.playerName + " tidak pernah terdeteksi masuk ke server, menghapus Discord Rich Presence.");
+      writeLog("INFO", session.playerName + " tidak pernah terdeteksi masuk ke server, menghapus Discord Rich Presence.");
       clearDiscordActivity();
     }
   }, DISCORD_ACTIVITY_REFRESH_MS);
@@ -707,6 +835,10 @@ function stopDiscordActivityAutoRefresh() {
 }
 
 function clearDiscordActivity() {
+  playerMissCount = 0;
+  activityAnnounced = false;
+  lastActivityArgs = null;
+  discordClearedByToggle = false;
   activityStartTimestamp = null;
   activeSession = null;
   hasSeenPlayerOnline = false;
@@ -725,6 +857,7 @@ function clearDiscordActivity() {
 const GTA_PROCESS_NAME = "gta_sa.exe";
 const GTA_MONITOR_GRACE_PERIOD_MS = 3000;
 const GTA_MONITOR_POLL_INTERVAL_MS = 2000;
+const GTA_MONITOR_MISS_LIMIT = 3; // beberapa hasil "tidak ada" berturut-turut sebelum game dianggap tutup
 
 function isGtaProcessRunning(callback) {
   if (process.platform !== "win32") {
@@ -735,7 +868,7 @@ function isGtaProcessRunning(callback) {
   exec('tasklist /FI "IMAGENAME eq ' + GTA_PROCESS_NAME + '" /NH', (err, stdout) => {
     if (err) {
       console.error("Gagal menjalankan tasklist untuk cek proses game:", err.message);
-      callback(false);
+      callback(false, true); // gagal memeriksa: status tidak diketahui
       return;
     }
     const output = (stdout || "").toLowerCase();
@@ -748,6 +881,7 @@ function monitorGtaProcessForDiscord() {
 
   setTimeout(() => {
     let hasSeenGtaProcess = false;
+    let missCount = 0;
 
     const pollTimer = setInterval(() => {
       if (!activeSession) {
@@ -755,8 +889,12 @@ function monitorGtaProcessForDiscord() {
         return;
       }
 
-      isGtaProcessRunning((isRunning) => {
+      isGtaProcessRunning((isRunning, checkFailed) => {
+        if (checkFailed) {
+          return; // jangan menyimpulkan game tutup dari pemeriksaan yang gagal
+        }
         if (isRunning) {
+          missCount = 0;
           if (!hasSeenGtaProcess) {
             console.log(GTA_PROCESS_NAME + " terdeteksi berjalan.");
           }
@@ -765,7 +903,12 @@ function monitorGtaProcessForDiscord() {
         }
 
         if (hasSeenGtaProcess) {
+          missCount++;
+          if (missCount < GTA_MONITOR_MISS_LIMIT) {
+            return; // satu hasil kosong bisa saja salah baca
+          }
           console.log(GTA_PROCESS_NAME + " sudah tidak berjalan, menghapus Discord Rich Presence.");
+          dumpSettingsLog("game ditutup");
           clearInterval(pollTimer);
           clearDiscordActivity();
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -800,13 +943,15 @@ function readConfig() {
         lastUsername: typeof parsed.lastUsername === "string" ? parsed.lastUsername : "",
         serverUsernames: parsed.serverUsernames && typeof parsed.serverUsernames === "object" ? parsed.serverUsernames : {},
         theme: parsed.theme === "light" ? "light" : "dark",
-        deviceId: typeof parsed.deviceId === "string" ? parsed.deviceId : ""
+        deviceId: typeof parsed.deviceId === "string" ? parsed.deviceId : "",
+        discordRpcEnabled: parsed.discordRpcEnabled !== false,
+        customSplashEnabled: parsed.customSplashEnabled !== false
       };
     }
   } catch (err) {
     console.error("Gagal membaca config.json:", err.message);
   }
-  return { gtaSaDirectory: "", lastUsername: "", serverUsernames: {}, theme: "dark", deviceId: "" };
+  return { gtaSaDirectory: "", lastUsername: "", serverUsernames: {}, theme: "dark", deviceId: "", discordRpcEnabled: true, customSplashEnabled: true };
 }
 
 function getOrCreateDeviceId() {
@@ -1007,6 +1152,133 @@ function ensureCustomSharedAssetsInstalled(gtaSaDirectory) {
     }
   }
   return { success: true };
+}
+
+// Gambar loading screen SA:MP World ditaruh utuh (tanpa dipotong) di tengah tekstur.
+// Tekstur direntangkan GTA ke seluruh layar, jadi lebarnya dikoreksi dengan rasio layar agar tidak lonjong.
+function getSplashAspect() {
+  const size = screen.getPrimaryDisplay().size;
+  return size.width / size.height;
+}
+
+function renderSplashArt(width, height) {
+  const img = nativeImage.createFromBuffer(fs.readFileSync(path.join(__dirname, "assets", "loadscreen.png"))); // fs aman untuk asar
+  if (img.isEmpty()) throw new Error("assets/loadscreen.png tidak bisa dibaca");
+  const imgSize = img.getSize();
+  const imgAspect = imgSize.width / imgSize.height;
+  const screenAspect = getSplashAspect() * height / width; // rasio layar relatif terhadap tekstur
+  let fw = 1, fh = 1;
+  if (screenAspect >= imgAspect) fw = imgAspect / screenAspect; else fh = screenAspect / imgAspect;
+  const w = Math.max(1, Math.round(width * fw)), h = Math.max(1, Math.round(height * fh));
+  const bgra = img.resize({ width: w, height: h, quality: "best" }).toBitmap();
+  const out = Buffer.alloc(width * height * 3); // latar hitam
+  const left = (width - w) >> 1, top = (height - h) >> 1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const s = (y * w + x) * 4, d = ((top + y) * width + left + x) * 3;
+      out[d] = bgra[s + 2]; out[d + 1] = bgra[s + 1]; out[d + 2] = bgra[s];
+    }
+  }
+  return out;
+}
+
+// Kegagalan fitur tambahan tidak boleh menggagalkan launch, tapi harus terlihat oleh user.
+function notifyIssue(message) {
+  try {
+    const { Notification } = require("electron");
+    if (Notification.isSupported()) new Notification({ title: "SA-MP World", body: message }).show();
+  } catch (err) {
+    writeLog("WARN", "Notifikasi gagal: " + err.message);
+  }
+}
+
+// Overlay splash di dalam game (digambar DLL lewat D3D9). Gambar diberikan sebagai BMP 32-bit di folder data.
+function getJoinedFlagPath() {
+  return path.join(app.getPath("userData"), "player-joined.flag");
+}
+
+function writeJoinedFlag() {
+  try {
+    fs.writeFileSync(getJoinedFlagPath(), String(Date.now()));
+    writeLog("INFO", "Pemain terdeteksi masuk server; overlay splash di game boleh ditutup.");
+  } catch (err) {
+    writeLog("WARN", "Gagal menulis penanda masuk server: " + err.message);
+  }
+}
+
+function syncSplashOverlayAssets(enabled) {
+  const dir = app.getPath("userData");
+  const bmpPath = path.join(dir, "splash.bmp");
+  fs.rmSync(getJoinedFlagPath(), { force: true }); // sesi baru: belum masuk server
+  if (!enabled) {
+    fs.rmSync(bmpPath, { force: true }); // tanpa BMP, DLL tidak menggambar overlay
+    return;
+  }
+  const pngPath = path.join(__dirname, "assets", "loadscreen.png");
+  if (fs.existsSync(bmpPath) && fs.statSync(bmpPath).mtimeMs >= fs.statSync(pngPath).mtimeMs) return;
+  const W = 1280, H = 720;
+  const img = nativeImage.createFromBuffer(fs.readFileSync(pngPath));
+  if (img.isEmpty()) throw new Error("assets/loadscreen.png tidak bisa dibaca");
+  const pixels = Buffer.from(img.resize({ width: W, height: H, quality: "best" }).toBitmap()); // BGRA
+  for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+  const head = Buffer.alloc(54);
+  head.write("BM", 0); head.writeUInt32LE(54 + pixels.length, 2); head.writeUInt32LE(54, 10);
+  head.writeUInt32LE(40, 14); head.writeInt32LE(W, 18); head.writeInt32LE(-H, 22); // tinggi negatif: baris dari atas
+  head.writeUInt16LE(1, 26); head.writeUInt16LE(32, 28);
+  fs.writeFileSync(bmpPath, Buffer.concat([head, pixels]));
+  writeLog("INFO", "Gambar overlay splash dibuat: " + bmpPath);
+}
+
+// Gagal memasang splash tidak boleh menggagalkan launch.
+function syncSplash(gtaSaDirectory) {
+  try {
+    syncSplashOverlayAssets(readConfig().customSplashEnabled);
+  } catch (err) {
+    writeLog("WARN", "Overlay splash dilewati: " + err.message);
+  }
+  try {
+    // Biarkan LOADSCS.txd tetap asli agar tidak bertumpuk/bergaris dengan splash bawaan SA-MP/CodsMP;
+    // splash kustom digambar penuh oleh overlay D3D9 (splash.bmp) di saworld-settings.dll.
+    const result = applySplash(gtaSaDirectory, false, renderSplashArt, "v3-" + getSplashAspect().toFixed(3));
+    writeLog("INFO", "Splash screen: " + result);
+  } catch (err) {
+    writeLog("WARN", "Splash screen dilewati: " + err.message);
+    notifyIssue("Loading screen kustom gagal dipasang: " + err.message);
+  }
+}
+
+// Salin ekor saworld-settings.log (ditulis DLL di dalam game) ke log launcher agar mudah dilaporkan.
+function dumpSettingsLog(reason) {
+  const candidates = [path.join(app.getPath("userData"), "saworld-settings.log"), path.join(app.getPath("appData"), "SAMP World", "saworld-settings.log")];
+  const file = candidates.find((p) => fs.existsSync(p));
+  if (!file) {
+    writeLog("WARN", "[settings.log] (" + reason + ") tidak ditemukan; DLL belum menulis log. Dicari di: " + candidates.join(" | "));
+    return;
+  }
+  const lines = fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean).slice(-40);
+  writeLog("INFO", "[settings.log] (" + reason + ") " + file + "\n" + lines.join("\n"));
+}
+
+// Menu "SA-MP World Settings": DLL tetap di folder launcher, dimuat oleh saworld-loader.exe.
+function startSettingsLoader(gtaSaDirectory) {
+  if (process.platform !== "win32") return;
+  const dir = path.join(app.isPackaged ? process.resourcesPath : __dirname, "bin", "settings");
+  const loader = path.join(dir, "saworld-loader.exe");
+  const dll = path.join(dir, "saworld-settings.dll");
+  if (!fs.existsSync(loader) || !fs.existsSync(dll)) {
+    writeLog("WARN", "Modul SA-MP World Settings tidak lengkap di: " + dir);
+    notifyIssue("Menu SA-MP World Settings tidak aktif: saworld-loader.exe / saworld-settings.dll hilang (cek antivirus).");
+    return;
+  }
+  const child = spawn(loader, [gtaSaDirectory, dll], { detached: true, stdio: "ignore", windowsHide: true, env: Object.assign({}, process.env, { SAWORLD_DATA_DIR: app.getPath("userData") }) });
+  writeLog("INFO", "Loader settings dijalankan: " + loader + " | folder data: " + app.getPath("userData"));
+  child.on("error", (err) => { writeLog("ERROR", "Loader settings gagal dijalankan: " + err.message); notifyIssue("Menu SA-MP World Settings gagal dimuat: " + err.message); });
+  child.on("exit", (code) => {
+    writeLog(code === 0 ? "INFO" : "WARN", "Loader settings selesai, kode " + code + " (detail: saworld-settings.log)");
+    setTimeout(() => dumpSettingsLog("30 detik setelah loader"), 30000);
+    if (code !== 0) notifyIssue("Menu SA-MP World Settings gagal dimuat (kode " + code + "). Lihat saworld-settings.log.");
+  });
+  child.unref();
 }
 
 function resolveClientDllPath() {
@@ -1244,8 +1516,87 @@ function setSampPlayerNameRegistry(playerName) {
   });
 }
 
+const SPLASH_WIDTH = 460;
+const SPLASH_HEIGHT = 420;
+let isSplashActive = true;
+let splashFallbackTimer = null;
+
+function finishSplash() {
+  if (splashFallbackTimer) {
+    clearTimeout(splashFallbackTimer);
+    splashFallbackTimer = null;
+  }
+  if (!isSplashActive || !mainWindow || mainWindow.isDestroyed()) return;
+  isSplashActive = false;
+  // Windows tidak selalu mau mengubah ukuran jendela yang non-resizable.
+  mainWindow.setResizable(true);
+  mainWindow.setMaximumSize(0, 0);
+  mainWindow.setContentSize(1280, 760);
+  mainWindow.center();
+  const [width, height] = mainWindow.getSize();
+  mainWindow.setMinimumSize(width, height);
+  mainWindow.setMaximumSize(width, height);
+  mainWindow.setResizable(false);
+}
+
+ipcMain.handle("finish-splash", () => finishSplash());
+
+// Folder di "Program Files" tidak bisa ditulis tanpa admin.
+function isGameFolderWritable(dir) {
+  const probe = path.join(dir, ".saworld-write-test");
+  try {
+    fs.writeFileSync(probe, "");
+    fs.unlinkSync(probe);
+    for (const name of ["mouse.png", "sampgui.png", "samp.dll", "FileDetect.asi"]) {
+      const file = path.join(dir, name);
+      if (fs.existsSync(file)) fs.closeSync(fs.openSync(file, "r+"));
+    }
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+// Minta UAC satu kali untuk memberi hak "Modify" ke grup Users pada folder GTA.
+function ensureGameFolderWritable(gtaSaDirectory) {
+  const dir = path.resolve(gtaSaDirectory);
+  if (process.platform !== "win32" || isGameFolderWritable(dir)) {
+    return Promise.resolve({ success: true });
+  }
+
+  // Jangan pernah mengubah izin drive atau folder yang bukan folder game.
+  if (dir === path.parse(dir).root || !fs.existsSync(path.join(dir, "gta_sa.exe"))) {
+    return Promise.resolve({ success: false, message: "Folder GTA SA tidak valid. Periksa lewat menu Setting." });
+  }
+
+  const args = '"' + dir + '" /grant *S-1-5-32-545:(OI)(CI)M /T /C /Q';
+  const script =
+    "$ErrorActionPreference = 'Stop'; Start-Process -FilePath icacls.exe -Verb RunAs -Wait " +
+    "-WindowStyle Hidden -ArgumentList '" + args.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
+
+  writeLog("INFO", "Meminta izin tulis untuk folder GTA SA: " + dir);
+
+  return new Promise((resolve) => {
+    exec(
+      "powershell.exe -NoProfile -EncodedCommand " + Buffer.from(script, "utf16le").toString("base64"),
+      { windowsHide: true },
+      () => {
+        if (isGameFolderWritable(dir)) {
+          resolve({ success: true });
+          return;
+        }
+        writeLog("ERROR", "Izin tulis folder GTA SA tidak didapat.");
+        resolve({
+          success: false,
+          message: "Folder GTA SA belum bisa ditulis. Klik Connect lagi lalu pilih \"Yes\" pada jendela izin Windows."
+        });
+      }
+    );
+  });
+}
+
 function enforceWindowResolution() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (isSplashActive || !mainWindow || mainWindow.isDestroyed()) return;
   const [currentW, currentH] = mainWindow.getSize();
   if (currentW !== 1280 || currentH !== 760) {
     mainWindow.setContentSize(1280, 760);
@@ -1260,13 +1611,10 @@ function enforceWindowResolution() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 760,
+    width: SPLASH_WIDTH,
+    height: SPLASH_HEIGHT,
     useContentSize: true,
-    minWidth: 1280,
-    minHeight: 760,
-    maxWidth: 1280,
-    maxHeight: 760,
+    center: true,
     resizable: false,
     fullscreenable: false,
     maximizable: false,
@@ -1283,6 +1631,10 @@ function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+  isSplashActive = true;
+  // Cadangan kalau renderer gagal mengirim sinyal siap.
+  if (splashFallbackTimer) clearTimeout(splashFallbackTimer);
+  splashFallbackTimer = setTimeout(finishSplash, 15000);
   mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
 
   mainWindow.webContents.setVisualZoomLevelLimits(1, 1);
@@ -1340,6 +1692,7 @@ function applyPendingGtaSaPathFromInstaller() {
 
 app.whenReady().then(() => {
   writeLog("INFO", "==================== SA:MP World dibuka ====================");
+  writeLog("INFO", "Patch Settings/Splash: v14 (splash tutup saat game selesai dimuat, salinan tabel pause ikut disamakan)");
   applyPendingGtaSaPathFromInstaller();
   createWindow();
   initDiscordRpc();
@@ -1441,6 +1794,17 @@ ipcMain.handle("get-server-status", async (event, payload) => {
   return fetchServerStatus(host, port);
 });
 
+ipcMain.handle("get-server-artwork", async (event, payload) => {
+  const host = payload && payload.host ? String(payload.host).trim() : "";
+  const port = payload && payload.port ? parseInt(payload.port, 10) : NaN;
+
+  if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) {
+    return null;
+  }
+
+  return fetchServerArtwork(host, port);
+});
+
 ipcMain.handle("get-server-players", async (event, payload) => {
   const host = payload && payload.host ? String(payload.host).trim() : "";
   const port = payload && payload.port ? parseInt(payload.port, 10) : NaN;
@@ -1527,6 +1891,11 @@ ipcMain.handle("launch-samp", async (event, payload) => {
     ? path.join(process.resourcesPath, "bin", "samp_launcher.exe")
     : path.join(__dirname, "bin", "samp_launcher.exe");
 
+  const access = await ensureGameFolderWritable(gtaSaDirectory);
+  if (!access.success) {
+    return access;
+  }
+
   const sharedResult = ensureSharedFilesInstalled(gtaSaDirectory);
   if (!sharedResult.success) {
     writeLog("ERROR", "Gagal menyiapkan file shared SAMP: " + sharedResult.message);
@@ -1552,6 +1921,14 @@ ipcMain.handle("launch-samp", async (event, payload) => {
       success: false,
       message: "Gagal menyiapkan anticheat FileDetect.asi: " + anticheatResult.message
     };
+  }
+
+  syncSplash(gtaSaDirectory);
+  // Sisa versi ASI sebelumnya, dihapus agar menu tidak dimuat dua kali.
+  try {
+    fs.rmSync(path.join(gtaSaDirectory, "saworld-settings.asi"), { force: true });
+  } catch (err) {
+    writeLog("WARN", "saworld-settings.asi lama tidak bisa dihapus: " + err.message);
   }
 
   const versionDllPath = resolveVersionDllPath(sampVersion);
@@ -1601,7 +1978,8 @@ ipcMain.handle("launch-samp", async (event, payload) => {
     const child = spawn(launcherPath, launcherArgs, {
       cwd: gtaSaDirectory,
       detached: true,
-      stdio: "ignore"
+      stdio: "ignore",
+      env: Object.assign({}, process.env, { SAWORLD_DATA_DIR: app.getPath("userData") }) // dibaca DLL Settings
     });
 
     child.on("error", (err) => {
@@ -1609,6 +1987,7 @@ ipcMain.handle("launch-samp", async (event, payload) => {
     });
 
     child.unref();
+    startSettingsLoader(gtaSaDirectory);
 
     writeLog(
       "INFO",
@@ -1723,6 +2102,11 @@ ipcMain.handle("download-cleo", async () => {
     return { success: true, alreadyInstalled: true };
   }
 
+  const access = await ensureGameFolderWritable(gtaSaDirectory);
+  if (!access.success) {
+    return access;
+  }
+
   function sendProgress(payload) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("cleo-download-progress", payload);
@@ -1795,6 +2179,13 @@ ipcMain.handle("check-mod-installed", async (event, payload) => {
 
 ipcMain.handle("download-mod", async (event, payload) => {
   const modId = payload && payload.modId;
+  const { gtaSaDirectory } = readConfig();
+  if (gtaSaDirectory && fs.existsSync(gtaSaDirectory)) {
+    const access = await ensureGameFolderWritable(gtaSaDirectory);
+    if (!access.success) {
+      return access;
+    }
+  }
   return downloadAndInstallModZip(modId);
 });
 
@@ -1894,6 +2285,12 @@ ipcMain.handle("repair-launcher", async (event, payload) => {
     return { success: true, nothingMissing: true, message: "Semua komponen launcher sudah lengkap." };
   }
 
+  // Jangan potong splash screen di tengah proses unduh resource awal.
+  if (splashFallbackTimer) {
+    clearTimeout(splashFallbackTimer);
+    splashFallbackTimer = null;
+  }
+
   function sendRepairProgress(payload) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("repair-progress", payload);
@@ -1928,4 +2325,4 @@ ipcMain.handle("repair-launcher", async (event, payload) => {
   }
 
   return { success: true, message: "Repair selesai. Semua komponen berhasil dipulihkan." };
-});
+});

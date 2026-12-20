@@ -31,3 +31,23 @@ desktop.ini
 
 # Windows shortcuts
 *.lnk
+
+# Generator & raw native plugin source (keep compiled binaries in bin/settings/)
+generate-installer-graphics.ps1
+plugin/
+
+# Duplicate raw workspace files inside bin/
+bin/client/assets/
+bin/client/bin/
+bin/client/main.js
+bin/client/package.json
+bin/client/plugin/
+bin/client/preload.js
+bin/client/renderer/
+bin/client/splash.js
+bin/shared/assets/
+bin/shared/bin/
+bin/shared/main.js
+bin/shared/package.json
+bin/shared/plugin/
+bin/shared/splash.js

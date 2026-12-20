@@ -5,12 +5,34 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';" />
+    content="default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline';" />
   <title>SA:MP World</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 
 <body>
+  <div id="app-loading-screen" class="app-loading-screen">
+    <div class="loading-container">
+      <div class="loading-brand">
+        <div class="loading-logo-halo"></div>
+        <img src="../assets/logo.png" alt="SA:MP World" class="loading-logo" />
+      </div>
+      <div class="loading-text-group">
+        <h1 class="loading-title">SA:MP WORLD</h1>
+        <p class="loading-subtitle">GTA: Pinehill Official Launcher</p>
+      </div>
+
+      <div class="loading-bar-track">
+        <div id="loading-bar-fill" class="loading-bar-fill"></div>
+      </div>
+
+      <div class="loading-status-row">
+        <span id="loading-status-text" class="loading-status-text">Menyiapkan launcher...</span>
+        <span id="loading-status-percent" class="loading-status-percent">0%</span>
+      </div>
+    </div>
+  </div>
+
   <div class="background-glow"></div>
 
   <div class="top-left-info">
@@ -208,8 +230,10 @@
 
     <aside id="server-sidebar" class="server-sidebar">
       <div class="sidebar-inner">
+        <img id="sidebar-banner" class="server-banner" alt="" hidden />
         <div class="sidebar-header">
-          <div>
+          <img id="sidebar-logo" class="server-logo server-logo--large" alt="" hidden />
+          <div class="sidebar-header__text">
             <h2 id="sidebar-server-name" class="sidebar-server-name">-</h2>
             <span id="sidebar-server-ip" class="sidebar-server-ip">-</span>
           </div>
@@ -287,8 +311,13 @@
         </div>
 
         <div class="sidebar-section">
-          <h3 class="sidebar-section__title">Grafik Ping <span class="sidebar-live-dot"></span></h3>
-          <canvas id="sidebar-ping-chart" class="sidebar-ping-chart" width="280" height="56"></canvas>
+          <div class="sidebar-section-header">
+            <h3 class="sidebar-section__title">Grafik Ping <span class="sidebar-live-dot" title="Live"></span></h3>
+            <span id="sidebar-ping-badge" class="sidebar-ping-val">- ms</span>
+          </div>
+          <div class="sidebar-ping-card">
+            <canvas id="sidebar-ping-chart" class="sidebar-ping-chart" width="280" height="76"></canvas>
+          </div>
         </div>
 
         <div class="sidebar-section sidebar-section--grow">
@@ -340,6 +369,7 @@
 
   <div id="modal-overlay" class="modal-overlay">
     <div class="modal-box">
+      <img id="modal-banner" class="server-banner" alt="" hidden />
       <h2 class="modal-title">Connect Server</h2>
       <p class="modal-subtitle">Masuk ke <span id="modal-server-ip">-</span></p>
 
@@ -391,34 +421,51 @@
   </div>
 
   <div id="settings-modal-overlay" class="modal-overlay">
-    <div class="modal-box">
-      <h2 class="modal-title">Setting Directory GTA SA</h2>
-      <p class="modal-subtitle">Arahkan ke folder instalasi <span>GTA San Andreas</span> yang berisi samp.exe</p>
+    <div class="modal-box modal-box--settings">
+      <div class="modal-header-with-icon">
+        <div class="modal-header-icon-badge">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" stroke="currentColor" stroke-width="1.8" />
+            <path d="M19.4 13.5a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V19.5a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H4.5a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H10.5a1.65 1.65 0 0 0 1-1.51V4.5a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V10.5a1.65 1.65 0 0 0 1.51 1H19.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div class="modal-header-text">
+          <h2 class="modal-title">Pengaturan Launcher</h2>
+          <p class="modal-subtitle">Lokasi folder game GTA San Andreas &amp; pemeliharaan sistem</p>
+        </div>
+      </div>
 
       <div class="input-group">
-        <label for="directory-input" class="input-label">Directory GTA SA</label>
+        <label for="directory-input" class="input-label">Folder GTA San Andreas</label>
         <div class="directory-picker">
           <input type="text" id="directory-input" class="username-input directory-input"
-            placeholder="Contoh: C:\Games\GTA San Andreas" autocomplete="off" spellcheck="false" readonly />
-          <button id="browse-btn" class="btn btn-browse" type="button">Browse</button>
+            placeholder="Pilih folder yang berisi gta_sa.exe" autocomplete="off" spellcheck="false" readonly />
+          <button id="browse-btn" class="btn btn-browse" type="button">Browse...</button>
         </div>
         <span id="settings-error-message" class="error-message"></span>
       </div>
 
-      <div class="modal-actions">
-        <button id="settings-cancel-btn" class="btn btn-cancel">Cancel</button>
-        <button id="settings-save-btn" class="btn btn-connect">Save</button>
+      <div class="repair-section">
+        <div class="repair-card">
+          <div class="repair-card__info">
+            <div class="repair-card__icon">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <div>
+              <div class="repair-card__title">Integritas Komponen</div>
+              <div id="repair-status-text" class="repair-card__desc">Semua komponen launcher siap</div>
+            </div>
+          </div>
+          <button id="repair-btn" class="btn-repair" type="button">Periksa &amp; Perbaiki</button>
+        </div>
+        <div id="repair-file-list" class="repair-file-list" style="display: none;"></div>
       </div>
 
-      <div class="repair-section">
-        <div class="repair-section__header">
-          <div>
-            <h3 class="repair-section__title">Komponen Launcher</h3>
-            <p class="repair-section__subtitle">Pulihkan file yang hilang atau corrupt</p>
-          </div>
-          <button id="repair-btn" class="btn-repair" type="button">Cek &amp; Repair</button>
-        </div>
-        <div id="repair-file-list" class="repair-file-list"></div>
+      <div class="modal-actions modal-actions--settings">
+        <button id="settings-cancel-btn" class="btn btn-cancel" type="button">Batal</button>
+        <button id="settings-save-btn" class="btn btn-connect" type="button">Simpan</button>
       </div>
     </div>
   </div>
@@ -431,9 +478,9 @@
         </svg>
       </div>
       <h2 class="modal-title">Komponen Diperlukan</h2>
-      <p class="modal-subtitle">Komponen launcher berikut hilang dan harus diunduh sebelum bermain:</p>
+      <p class="modal-subtitle">Modul launcher diperlukan untuk menyambung ke server. Klik tombol di bawah untuk memasang atau memperbaikinya.</p>
 
-      <div id="repair-modal-file-list" class="repair-file-list"></div>
+      <div id="repair-modal-file-list" class="repair-file-list" style="display: none;"></div>
 
       <div id="repair-modal-progress-wrap" class="repair-modal-progress-wrap" style="display: none;">
         <div class="repair-modal-progress-info">

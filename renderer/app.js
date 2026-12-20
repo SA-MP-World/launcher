@@ -29,6 +29,7 @@
   const directoryInput = document.getElementById("directory-input");
   const settingsErrorMessage = document.getElementById("settings-error-message");
   const repairBtn = document.getElementById("repair-btn");
+  const repairStatusText = document.getElementById("repair-status-text");
   const repairFileList = document.getElementById("repair-file-list");
   const repairModalOverlay = document.getElementById("repair-modal-overlay");
   const repairModalFileList = document.getElementById("repair-modal-file-list");
@@ -100,6 +101,7 @@
   const sidebarInfoGrid = document.getElementById("sidebar-info-grid");
   const sidebarWebsiteBtn = document.getElementById("sidebar-website-btn");
   const sidebarPingChart = document.getElementById("sidebar-ping-chart");
+  const sidebarPingBadge = document.getElementById("sidebar-ping-badge");
   const sidebarPlayerCount = document.getElementById("sidebar-player-count");
   const sidebarPlayerList = document.getElementById("sidebar-player-list");
   const sidebarConnectBtn = document.getElementById("sidebar-connect-btn");
@@ -137,6 +139,110 @@
 
   function serverKey(host, port) {
     return host + ":" + port;
+  }
+
+  const artworkCache = {};
+  // url -> { status: "loading" | "ready" | "broken", image }
+  const imageCache = new Map();
+  const IMAGE_RETRY_MS = 60 * 1000;
+
+  const sidebarBanner = document.getElementById("sidebar-banner");
+  const sidebarLogo = document.getElementById("sidebar-logo");
+  const modalBanner = document.getElementById("modal-banner");
+
+  // Unduh dan decode gambar di belakang layar, supaya tidak tampil setengah.
+  function loadImage(url) {
+    let entry = imageCache.get(url);
+    if (entry) return entry;
+
+    entry = { status: "loading", image: new Image() };
+    imageCache.set(url, entry);
+
+    const markBroken = () => {
+      entry.status = "broken";
+      setTimeout(() => imageCache.delete(url), IMAGE_RETRY_MS);
+      renderArtwork();
+    };
+    entry.image.onerror = markBroken;
+    entry.image.src = url;
+    entry.image.decode().then(() => {
+      entry.status = "ready";
+      renderArtwork();
+    }, markBroken);
+    return entry;
+  }
+
+  function usableUrl(url) {
+    return url && loadImage(url).status === "ready" ? url : "";
+  }
+
+  // null = tidak ada banner, "" = masih diunduh.
+  function pickBanner(artwork) {
+    if (!artwork) return null;
+    const light = document.body.classList.contains("theme-light");
+    const urls = light
+      ? [artwork.bannerLight, artwork.bannerDark]
+      : [artwork.bannerDark, artwork.bannerLight];
+    const url = urls.find((item) => item && loadImage(item).status !== "broken");
+    return url ? usableUrl(url) : null;
+  }
+
+  function setImage(img, url) {
+    img.classList.toggle("is-loading", url === "");
+    img.hidden = url === null;
+    if (url === "") {
+      // Gambar transparan, agar tidak muncul garis tepi saat memuat.
+      img.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    } else if (!url) {
+      img.removeAttribute("src");
+    } else if (img.getAttribute("src") !== url) {
+      img.src = url;
+    }
+  }
+
+  function renderArtwork() {
+    const side = sidebarSelected && artworkCache[serverKey(sidebarSelected.host, sidebarSelected.port)];
+    setImage(sidebarBanner, pickBanner(side));
+    setImage(sidebarLogo, usableUrl(side && side.logo) || null);
+
+    const modal = selectedServer && artworkCache[serverKey(selectedServer.host, selectedServer.port)];
+    setImage(modalBanner, pickBanner(modal));
+
+    serversTableBody.querySelectorAll(".server-row").forEach(applyRowLogo);
+  }
+
+  // Tanpa logo (server SA-MP biasa) tampil huruf awal nama server.
+  function applyRowLogo(row) {
+    const key = serverKey(row.dataset.host, row.dataset.port);
+    const avatar = row.querySelector(".server-avatar");
+    const url = usableUrl(artworkCache[key] && artworkCache[key].logo);
+    const current = avatar.querySelector("img");
+
+    if (url) {
+      if (current && current.getAttribute("src") === url) return;
+      const img = document.createElement("img");
+      img.className = "server-logo";
+      img.alt = "";
+      img.src = url;
+      avatar.replaceChildren(img);
+    } else {
+      const name = statusCache[key] ? statusCache[key].name : key;
+      avatar.textContent = (name.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase();
+    }
+  }
+
+  async function fetchAndCacheArtwork(host, port) {
+    try {
+      const artwork = await window.sampLauncher.getServerArtwork(host, port);
+      // Jika query gagal, pertahankan gambar yang sudah pernah didapat.
+      if (artwork) {
+        artworkCache[serverKey(host, port)] = artwork;
+        // Muat semua sekarang, jadi sudah siap saat sidebar/popup dibuka.
+        [artwork.logo, artwork.bannerLight, artwork.bannerDark].forEach(usableUrl);
+        renderArtwork();
+      }
+    } catch (err) {
+    }
   }
 
   function escapeHtml(text) {
@@ -219,6 +325,8 @@
     const combinedServers = savedServers.concat(RECOMMENDED_SERVERS);
     await Promise.all(combinedServers.map((srv) => fetchAndCacheServerStatus(srv.host, srv.port)));
     renderServersTable();
+    // Tidak di-await supaya daftar server tidak menunggu gambar.
+    combinedServers.forEach((srv) => fetchAndCacheArtwork(srv.host, srv.port));
   }
 
   function getActiveServerList() {
@@ -311,7 +419,7 @@
       tr.dataset.port = String(srv.port);
 
       const playersText = status.onlineCount + " / " + status.maxCount;
-      const pingText = status.ping !== null && status.ping !== undefined ? status.ping + " ms" : "-";
+      const pingText = status.online && typeof status.ping === "number" ? status.ping + " ms" : "-";
       const offlineBadge = status.online ? "" : '<span class="offline-badge">Offline</span>';
 
       let lockIconHtml =
@@ -335,12 +443,12 @@
         : "";
 
       tr.innerHTML =
-        "<td>" + escapeHtml(status.name) + offlineBadge + "</td>" +
+        '<td><span class="server-avatar"></span>' + escapeHtml(status.name) + offlineBadge + "</td>" +
         "<td>" + escapeHtml(status.version) + "</td>" +
         "<td>" + escapeHtml(status.gamemode) + "</td>" +
-        "<td class=\"servers-table__players\">" + escapeHtml(playersText) + "</td>" +
-        "<td class=\"servers-table__ping\">" + escapeHtml(pingText) + "</td>" +
-        "<td class=\"servers-table__lock\">" + lockIconHtml + "</td>" +
+        '<td class="servers-table__players">' + escapeHtml(playersText) + "</td>" +
+        '<td class="servers-table__ping">' + escapeHtml(pingText) + "</td>" +
+        '<td class="servers-table__lock">' + lockIconHtml + "</td>" +
         "<td>" + actionCellHtml + "</td>";
 
       tr.addEventListener("click", (event) => {
@@ -388,6 +496,7 @@
         });
       }
 
+      applyRowLogo(tr);
       serversTableBody.appendChild(tr);
     });
 
@@ -536,37 +645,137 @@
 
   function resizeSidebarCanvasIfNeeded() {
     if (!sidebarPingChart) return;
-    const displayWidth = sidebarPingChart.clientWidth || 280;
-    const displayHeight = sidebarPingChart.clientHeight || 80;
-    if (sidebarPingChart.width !== displayWidth) sidebarPingChart.width = displayWidth;
-    if (sidebarPingChart.height !== displayHeight) sidebarPingChart.height = displayHeight;
+    const rect = sidebarPingChart.getBoundingClientRect();
+    const displayWidth = Math.round(rect.width) || sidebarPingChart.clientWidth || 280;
+    const displayHeight = Math.round(rect.height) || sidebarPingChart.clientHeight || 76;
+    const dpr = window.devicePixelRatio || 1;
+
+    const targetWidth = Math.round(displayWidth * dpr);
+    const targetHeight = Math.round(displayHeight * dpr);
+
+    if (sidebarPingChart.width !== targetWidth || sidebarPingChart.height !== targetHeight) {
+      sidebarPingChart.width = targetWidth;
+      sidebarPingChart.height = targetHeight;
+    }
+  }
+
+  function getPingTicks(maxVal) {
+    if (maxVal <= 20) return [1, 5, 10, 15, 20];
+    if (maxVal <= 50) return [1, 5, 10, 25, 50];
+    if (maxVal <= 100) return [1, 5, 10, 30, 60, 100];
+    if (maxVal <= 200) return [1, 5, 10, 50, 100, 200];
+    const top = Math.ceil(maxVal / 50) * 50;
+    return [1, 5, 10, 50, 100, top];
+  }
+
+  function updateSidebarPingBadge(ping) {
+    if (!sidebarPingBadge) return;
+    if (typeof ping === "number") {
+      sidebarPingBadge.textContent = ping + " ms";
+    } else {
+      sidebarPingBadge.textContent = "- ms";
+    }
   }
 
   function drawSidebarPingChart() {
     if (!sidebarPingChart) return;
-    const ctx = sidebarPingChart.getContext("2d");
-    const w = sidebarPingChart.width;
-    const h = sidebarPingChart.height;
+    resizeSidebarCanvasIfNeeded();
 
+    const ctx = sidebarPingChart.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const w = sidebarPingChart.width / dpr;
+    const h = sidebarPingChart.height / dpr;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
+    const isLight = document.body.classList.contains("theme-light");
+    const textColor = isLight ? "#6b7280" : "#8c92a0";
+    const gridColor = isLight ? "rgba(0, 0, 0, 0.06)" : "rgba(255, 255, 255, 0.05)";
+    const axisLineColor = isLight ? "rgba(0, 0, 0, 0.10)" : "rgba(255, 255, 255, 0.08)";
+    const emptyTextColor = isLight ? "#8b90a0" : "#6c7280";
+
+    const axisWidth = 28;
+    const paddingTop = 9;
+    const paddingBottom = 9;
+    const usableHeight = h - paddingTop - paddingBottom;
+    const plotLeft = axisWidth + 4;
+    const plotRight = w - 8;
+    const plotWidth = plotRight - plotLeft;
+
     const values = pingHistory.filter((v) => typeof v === "number");
+    const maxVal = values.length > 0 ? Math.max.apply(null, values) : 20;
+    const ticks = getPingTicks(maxVal);
+
+    ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+
+    ticks.forEach((tickVal, i) => {
+      const frac = i / (ticks.length - 1);
+      const tickY = paddingTop + usableHeight - frac * usableHeight;
+
+      ctx.fillStyle = textColor;
+      ctx.fillText(String(tickVal), axisWidth - 4, tickY);
+
+      ctx.beginPath();
+      ctx.strokeStyle = gridColor;
+      ctx.lineWidth = 1;
+      ctx.moveTo(axisWidth, Math.round(tickY) + 0.5);
+      ctx.lineTo(plotRight, Math.round(tickY) + 0.5);
+      ctx.stroke();
+    });
+
+    ctx.beginPath();
+    ctx.strokeStyle = axisLineColor;
+    ctx.lineWidth = 1;
+    ctx.moveTo(axisWidth + 0.5, paddingTop - 4);
+    ctx.lineTo(axisWidth + 0.5, h - paddingBottom + 4);
+    ctx.stroke();
+
+    function getY(v) {
+      if (v <= ticks[0]) return paddingTop + usableHeight;
+      if (v >= ticks[ticks.length - 1]) return paddingTop;
+      for (let k = 0; k < ticks.length - 1; k++) {
+        if (v >= ticks[k] && v <= ticks[k + 1]) {
+          const span = ticks[k + 1] - ticks[k];
+          const localFrac = span > 0 ? (v - ticks[k]) / span : 0;
+          const globalFrac = (k + localFrac) / (ticks.length - 1);
+          return paddingTop + usableHeight - globalFrac * usableHeight;
+        }
+      }
+      return paddingTop + usableHeight;
+    }
+
     if (values.length === 0) {
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.strokeStyle = gridColor;
+      ctx.moveTo(plotLeft, paddingTop + usableHeight / 2);
+      ctx.lineTo(plotRight, paddingTop + usableHeight / 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "500 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = emptyTextColor;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Menunggu respons ping...", plotLeft + plotWidth / 2, paddingTop + usableHeight / 2);
+      ctx.restore();
       return;
     }
 
-    const paddingTop = 8;
-    const paddingBottom = 6;
-    const usableHeight = h - paddingTop - paddingBottom;
-    const maxValue = Math.max.apply(null, values.concat([50]));
-    const stepX = values.length > 1 ? w / (values.length - 1) : 0;
-
     function pointAt(index, value) {
-      const x = values.length > 1 ? index * stepX : w / 2;
-      const y = paddingTop + usableHeight - (value / maxValue) * usableHeight;
+      const x = values.length > 1 ? plotLeft + (index / (values.length - 1)) * plotWidth : plotLeft + plotWidth / 2;
+      const y = getY(value);
       return { x, y };
     }
 
+    const baselineY = paddingTop + usableHeight;
+
     ctx.beginPath();
     values.forEach((value, index) => {
       const p = pointAt(index, value);
@@ -576,10 +785,21 @@
         ctx.lineTo(p.x, p.y);
       }
     });
-    ctx.lineTo(w, h);
-    ctx.lineTo(0, h);
+    const lastP = pointAt(values.length - 1, values[values.length - 1]);
+    const firstP = pointAt(0, values[0]);
+    ctx.lineTo(lastP.x, baselineY);
+    ctx.lineTo(firstP.x, baselineY);
     ctx.closePath();
-    ctx.fillStyle = "rgba(255, 122, 24, 0.14)";
+
+    const grad = ctx.createLinearGradient(0, paddingTop, 0, baselineY);
+    if (isLight) {
+      grad.addColorStop(0, "rgba(61, 152, 94, 0.26)");
+      grad.addColorStop(1, "rgba(61, 152, 94, 0.02)");
+    } else {
+      grad.addColorStop(0, "rgba(61, 152, 94, 0.22)");
+      grad.addColorStop(1, "rgba(61, 152, 94, 0.02)");
+    }
+    ctx.fillStyle = grad;
     ctx.fill();
 
     ctx.beginPath();
@@ -591,16 +811,23 @@
         ctx.lineTo(p.x, p.y);
       }
     });
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#ff7a18";
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = "#3d985e";
     ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.stroke();
 
-    const lastPoint = pointAt(values.length - 1, values[values.length - 1]);
     ctx.beginPath();
-    ctx.arc(lastPoint.x, lastPoint.y, 3, 0, Math.PI * 2);
-    ctx.fillStyle = "#ff7a18";
+    ctx.arc(lastP.x, lastP.y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#3d985e";
     ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(lastP.x, lastP.y, 1.6, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    ctx.restore();
   }
 
   function pushPingToHistory(ping) {
@@ -612,6 +839,7 @@
     if (pingHistory.length > PING_HISTORY_MAX) {
       pingHistory.shift();
     }
+    updateSidebarPingBadge(ping);
     drawSidebarPingChart();
   }
 
@@ -666,12 +894,15 @@
     const status = statusCache[key] || buildOfflineStatus(key, null);
 
     renderSidebarStaticInfo(host, port, status);
+    updateSidebarPingBadge(status && status.online && typeof status.ping === "number" ? status.ping : null);
     sidebarPlayerList.innerHTML = '<div class="sidebar-player-empty">Memuat daftar player...</div>';
     sidebarPlayerCount.textContent = "";
 
     serverSidebar.classList.add("active");
     updateSelectedRowHighlight();
     updateSidebarRemoveButtonVisibility();
+    renderArtwork();
+    fetchAndCacheArtwork(host, port);
 
     setTimeout(() => {
       resizeSidebarCanvasIfNeeded();
@@ -685,6 +916,7 @@
   function closeServerSidebar() {
     sidebarSelected = null;
     pingHistory = [];
+    updateSidebarPingBadge(null);
     stopSidebarRefresh();
     serverSidebar.classList.remove("active");
     updateSelectedRowHighlight();
@@ -800,6 +1032,8 @@
   function openConnectModalFor(host, port, status) {
     selectedServer = { host: host, port: port, status: status };
     modalServerIpEl.textContent = host + ":" + port;
+    renderArtwork();
+    fetchAndCacheArtwork(host, port);
     openModal();
   }
 
@@ -865,63 +1099,31 @@
   let repairFileStates = {};
 
   function renderRepairFileList(items) {
-    if (!repairFileList) return;
-    repairFileList.innerHTML = "";
-    items.forEach(function (item) {
-      const state = repairFileStates[item.id] || {};
-      const isMissing = item.missing;
-      const stage = state.stage;
-
-      let iconHtml = isMissing ? REPAIR_ICON_MISSING : REPAIR_ICON_OK;
-      let iconClass = isMissing ? "repair-file-row__icon--missing" : "repair-file-row__icon--ok";
-      let statusText = isMissing ? "Tidak ditemukan" : "OK";
-      let statusClass = isMissing ? "repair-file-row__status--missing" : "repair-file-row__status--ok";
-      let progressHtml = "";
-
-      if (stage === "downloading") {
-        iconHtml = REPAIR_ICON_LOADING;
-        iconClass = "repair-file-row__icon--loading";
-        statusText = (state.percent || 0) + "%";
-        statusClass = "";
-        progressHtml =
-          '<div class="repair-file-progress"><div class="repair-file-progress__fill" style="width:' +
-          (state.percent || 0) + '%"></div></div>';
-      } else if (stage === "done") {
-        iconHtml = REPAIR_ICON_OK;
-        iconClass = "repair-file-row__icon--ok";
-        statusText = "Dipulihkan";
-        statusClass = "repair-file-row__status--done";
-      } else if (stage === "error") {
-        iconHtml = REPAIR_ICON_MISSING;
-        iconClass = "repair-file-row__icon--missing";
-        statusText = "Gagal";
-        statusClass = "repair-file-row__status--error";
+    if (repairFileList) {
+      repairFileList.innerHTML = "";
+    }
+    const hasMissing = (items || []).some(function (i) { return i.missing; });
+    if (repairStatusText) {
+      if (hasMissing) {
+        repairStatusText.textContent = "Beberapa modul perlu diperbaiki";
+        repairStatusText.classList.add("warning");
+      } else {
+        repairStatusText.textContent = "Semua komponen sistem siap";
+        repairStatusText.classList.remove("warning");
       }
-
-      const row = document.createElement("div");
-      row.className = "repair-file-row";
-      row.dataset.fileId = item.id;
-      row.innerHTML =
-        '<span class="repair-file-row__icon ' + iconClass + '">' + iconHtml + '</span>' +
-        '<span class="repair-file-row__name">' + escapeHtml(item.label) + '</span>' +
-        progressHtml +
-        '<span class="repair-file-row__status ' + statusClass + '">' + statusText + '</span>';
-      repairFileList.appendChild(row);
-    });
+    }
+    if (repairBtn) {
+      repairBtn.classList.toggle("btn-repair--warning", hasMissing);
+      repairBtn.textContent = hasMissing ? "Perbaiki" : "Cek & Repair";
+      repairBtn.disabled = false;
+    }
   }
 
   async function checkRepairStatus(silent) {
     if (!window.sampLauncher || !window.sampLauncher.checkRepair) return;
     try {
       const items = await window.sampLauncher.checkRepair();
-      repairFileStates = {};
       renderRepairFileList(items);
-      const hasMissing = items.some(function (i) { return i.missing; });
-      if (repairBtn) {
-        repairBtn.classList.toggle("btn-repair--warning", hasMissing);
-        repairBtn.textContent = "Cek & Repair";
-        repairBtn.disabled = false;
-      }
     } catch (err) {
       if (!silent) showToast("Gagal memeriksa komponen: " + err.message, "error");
     }
@@ -932,6 +1134,9 @@
     if (repairBtn) {
       repairBtn.disabled = true;
       repairBtn.textContent = "Memperbaiki...";
+    }
+    if (repairStatusText) {
+      repairStatusText.textContent = "Sedang memulihkan komponen...";
     }
     try {
       const result = await window.sampLauncher.repairLauncher();
@@ -965,40 +1170,8 @@
       if (repairModalPercentText && typeof data.percent === "number") {
         repairModalPercentText.textContent = data.percent + "%";
       }
-      if (repairModalStatusText && data.label) {
-        repairModalStatusText.textContent = "Mengunduh " + data.label + "...";
-      }
-
-      if (!data.fileId) return;
-      repairFileStates[data.fileId] = data;
-      const row = repairFileList && repairFileList.querySelector('[data-file-id="' + data.fileId + '"]');
-      if (!row) return;
-
-      const iconEl = row.querySelector(".repair-file-row__icon");
-      const statusEl = row.querySelector(".repair-file-row__status");
-      let progressEl = row.querySelector(".repair-file-progress");
-      const fillEl = progressEl && progressEl.querySelector(".repair-file-progress__fill");
-
-      if (data.stage === "downloading") {
-        if (iconEl) { iconEl.className = "repair-file-row__icon repair-file-row__icon--loading"; iconEl.innerHTML = REPAIR_ICON_LOADING; }
-        if (statusEl) { statusEl.className = "repair-file-row__status"; statusEl.textContent = (data.percent || 0) + "%"; }
-        if (!progressEl) {
-          progressEl = document.createElement("div");
-          progressEl.className = "repair-file-progress";
-          progressEl.innerHTML = '<div class="repair-file-progress__fill"></div>';
-          row.insertBefore(progressEl, statusEl);
-        }
-        const pFill = progressEl.querySelector(".repair-file-progress__fill");
-        if (pFill) pFill.style.width = (data.percent || 0) + "%";
-      } else if (data.stage === "done") {
-        if (iconEl) { iconEl.className = "repair-file-row__icon repair-file-row__icon--ok"; iconEl.innerHTML = REPAIR_ICON_OK; }
-        if (statusEl) { statusEl.className = "repair-file-row__status repair-file-row__status--done"; statusEl.textContent = "Dipulihkan"; }
-        if (fillEl) fillEl.style.width = "100%";
-        setTimeout(function () { if (progressEl && progressEl.parentNode) progressEl.remove(); }, 800);
-      } else if (data.stage === "error") {
-        if (iconEl) { iconEl.className = "repair-file-row__icon repair-file-row__icon--missing"; iconEl.innerHTML = REPAIR_ICON_MISSING; }
-        if (statusEl) { statusEl.className = "repair-file-row__status repair-file-row__status--error"; statusEl.textContent = "Gagal"; }
-        if (progressEl && progressEl.parentNode) progressEl.remove();
+      if (repairModalStatusText) {
+        repairModalStatusText.textContent = "Mengunduh komponen launcher...";
       }
     });
   }
@@ -1008,15 +1181,6 @@
   function renderRepairModalFileList(items) {
     if (!repairModalFileList) return;
     repairModalFileList.innerHTML = "";
-    (items || []).forEach(function (item) {
-      const row = document.createElement("div");
-      row.className = "repair-file-row";
-      row.innerHTML =
-        '<span class="repair-file-row__icon repair-file-row__icon--missing">' + REPAIR_ICON_MISSING + '</span>' +
-        '<span class="repair-file-row__name">' + escapeHtml(item.label) + '</span>' +
-        '<span class="repair-file-row__status repair-file-row__status--missing">Tidak ditemukan</span>';
-      repairModalFileList.appendChild(row);
-    });
   }
 
   function openRepairModal(missingItems, onRepairedCallback) {
@@ -1186,6 +1350,8 @@
       themeToggleIcon.innerHTML = MOON_ICON_PATH;
       themeToggleBtn.title = "Ganti ke Mode Terang";
     }
+    renderArtwork();
+    drawSidebarPingChart();
   }
 
   async function toggleTheme() {
@@ -1884,7 +2050,87 @@
     });
   });
 
-  initTheme();
-  loadServers();
+  function autoOpenFirstServerSidebar() {
+    const list = getActiveServerList();
+    if (list && list.length > 0) {
+      const first = list[0];
+      openServerSidebar(first.host, first.port);
+    }
+  }
+
+  async function runStartupSequence() {
+    const loadingScreen = document.getElementById("app-loading-screen");
+    const barFill = document.getElementById("loading-bar-fill");
+    const statusText = document.getElementById("loading-status-text");
+    const percentText = document.getElementById("loading-status-percent");
+
+    function setProgress(pct, message) {
+      if (barFill) barFill.style.width = pct + "%";
+      if (statusText && message) statusText.textContent = message;
+      if (percentText) percentText.textContent = pct + "%";
+    }
+
+    setProgress(15, "Membaca pengaturan...");
+    await initTheme();
+    await new Promise((r) => setTimeout(r, 120));
+
+    setProgress(30, "Memvalidasi resource...");
+    try {
+      const repairItems = await window.sampLauncher.checkRepair();
+      const missingItems = Array.isArray(repairItems) ? repairItems.filter((item) => item.missing) : [];
+      if (missingItems.length > 0) {
+        let isStartupRepairing = true;
+        window.sampLauncher.onRepairProgress((data) => {
+          if (!isStartupRepairing || !data) return;
+          if (data.stage === "downloading") {
+            const p = typeof data.percent === "number" ? data.percent : 0;
+            setProgress(30 + Math.round(p * 0.3), "Mengunduh " + data.label + " (" + p + "%)...");
+          } else if (data.stage === "done") {
+            setProgress(60, data.label + " selesai diunduh.");
+          }
+        });
+        const repairRes = await window.sampLauncher.repairLauncher();
+        isStartupRepairing = false;
+        if (!repairRes || !repairRes.success) {
+          setProgress(60, "Sebagian resource gagal diunduh, melanjutkan...");
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      } else {
+        setProgress(60, "Resource tervalidasi!");
+      }
+    } catch (e) {}
+    await new Promise((r) => setTimeout(r, 150));
+
+    setProgress(70, "Menyinkronkan daftar server...");
+    await loadServers();
+    await new Promise((r) => setTimeout(r, 150));
+
+    setProgress(85, "Mengecek konektivitas & ping...");
+    try {
+      await refreshAllServerStatuses();
+    } catch (e) {}
+    await new Promise((r) => setTimeout(r, 180));
+
+    setProgress(95, "Menyiapkan tampilan...");
+    await new Promise((r) => setTimeout(r, 120));
+
+    setProgress(100, "Siap!");
+    await new Promise((r) => setTimeout(r, 180));
+
+    try {
+      await window.sampLauncher.finishSplash();
+    } catch (e) {}
+
+    if (loadingScreen) {
+      loadingScreen.classList.add("fade-out");
+      setTimeout(() => {
+        loadingScreen.style.display = "none";
+      }, 480);
+    }
+
+    autoOpenFirstServerSidebar();
+  }
+
+  runStartupSequence();
   setInterval(refreshAllServerStatuses, STATUS_REFRESH_INTERVAL_MS);
 })();

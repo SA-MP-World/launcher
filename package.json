@@ -1,6 +1,6 @@
 {
   "name": "samp-launcher",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "SA:MP World - Launcher resmi untuk server GTA: Pinehill",
   "main": "main.js",
   "author": "GTA: Pinehill",
@@ -35,6 +35,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "splash.js",
       "renderer/**/*",
       "assets/**/*",
       "package.json"
@@ -44,7 +45,21 @@
         "from": "bin/",
         "to": "bin/",
         "filter": [
-          "**/*"
+          "**/*",
+          "!client/assets/**",
+          "!client/bin/**",
+          "!client/plugin/**",
+          "!client/renderer/**",
+          "!client/main.js",
+          "!client/package.json",
+          "!client/preload.js",
+          "!client/splash.js",
+          "!shared/assets/**",
+          "!shared/bin/**",
+          "!shared/plugin/**",
+          "!shared/main.js",
+          "!shared/package.json",
+          "!shared/splash.js"
         ]
       }
     ],
@@ -74,6 +89,11 @@
       "artifactName": "SAMP-World-Setup.exe",
       "shortcutName": "SAMP World",
       "include": "installer.nsh",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeader": "assets/installerHeader.bmp",
+      "installerSidebar": "assets/installerSidebar.bmp",
+      "uninstallerSidebar": "assets/uninstallerSidebar.bmp",
       "warningsAsErrors": false
     },
     "portable": {
