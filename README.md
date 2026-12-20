@@ -18,21 +18,51 @@ For the complete list of features in each version, please see the [Releases](htt
 SAMP-World/
 │
 ├── package.json
+├── package-lock.json
 ├── main.js
 ├── preload.js
+├── splash.js
 ├── installer.nsh
-├── bin/
-│   ├── bin/version/
-│   ├── bin/shared/
-│   ├── bin/client/
-├── renderer/
-│   ├── index.html
-│   ├── style.css
-│   └── app.js
+├── generate-installer-graphics.ps1
+├── LICENSE
+├── README.md
 ├── assets/
 │   ├── icon.ico
-│   └── logo.png
-└── README.md
+│   ├── logo.png
+│   ├── loadscreen.png
+│   ├── installerHeader.bmp
+│   ├── installerSidebar.bmp
+│   └── uninstallerSidebar.bmp
+├── bin/
+│   ├── samp_launcher.exe
+│   ├── client/
+│   │   └── saworld-client.dll
+│   ├── settings/
+│   │   ├── saworld-loader.exe
+│   │   └── saworld-settings.dll
+│   ├── shared/
+│   └── versions/
+│       ├── 037-R1/
+│       ├── 037-R2/
+│       ├── 037-R3/
+│       ├── 037-R3-1/
+│       ├── 037-R4/
+│       ├── 037-R5/
+│       └── 03DL/
+├── plugin/
+│   ├── main.cpp
+│   ├── loader.cpp
+│   ├── config.h
+│   ├── log.h
+│   ├── build.sh
+│   ├── MinHook-LICENSE.txt
+│   ├── imgui/
+│   ├── include/
+│   └── src/
+└── renderer/
+    ├── index.html
+    ├── style.css
+    └── app.js
 ```
 
 When running, the launcher automatically creates several configuration and log files in Electron's `userData` folder (on Windows, usually `%APPDATA%\SA:MP World\`):
