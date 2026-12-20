@@ -1,5 +1,5 @@
-// Ganti loading screen GTA SA (models/txd/LOADSCS.txd) dengan gambar SA:MP World.
-// Piksel tiap tekstur DXT1 diganti di tempat. File asli di-backup dan bisa dipulihkan.
+// Replaces GTA SA loading screen (models/txd/LOADSCS.txd) DXT1 pixels in place.
+// Original file is backed up and can be restored.
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -37,8 +37,7 @@ function encodeDxt1(rgb, w, h) {
   return out;
 }
 
-// Ganti piksel di tempat: header, ukuran, mipmap, dan format tiap tekstur tetap sama dengan file asli
-// (log user: semua tekstur DXT1 D3D9, 1 level), sehingga file hasil tidak berbeda struktur dari aslinya.
+// Overwrite pixels in place to keep headers, mipmaps, and formats identical to the original.
 function rebuildTxd(source, render) {
   if (source.length < 12 || source.readUInt32LE(0) !== 0x16) throw new Error("Bukan file TXD");
   const buf = Buffer.from(source);
@@ -56,7 +55,7 @@ function rebuildTxd(source, render) {
     const sig = "platform " + platform + " " + fourcc.replace(/[^\x20-\x7e]/g, "?") + " raster=0x" + buf.readUInt32LE(s + 72).toString(16)
       + " " + width + "x" + height + " mip=" + mips + " flags=" + buf[s + 87];
     signatures.set(sig, (signatures.get(sig) || 0) + 1);
-    if (platform !== 9 || fourcc !== "DXT1") continue; // hanya format yang terbukti ada di file user
+    if (platform !== 9 || fourcc !== "DXT1") continue;
     let p = s + 88, w = width, h = height;
     for (let m = 0; m < mips; m++) {
       const size = buf.readUInt32LE(p), need = Math.ceil(w / 4) * Math.ceil(h / 4) * 8;
@@ -77,7 +76,7 @@ function findTxd(gtaDir) {
   return path.join(dir, name);
 }
 
-// enabled=false mengembalikan file asli. version harus berubah bila gambar/rasio layar berubah.
+// Passing enabled=false restores the original file. Bump version whenever the image or aspect changes.
 function applySplash(gtaDir, enabled, render, version) {
   const file = findTxd(gtaDir);
   const backup = file + ".saworld-backup";
@@ -95,7 +94,7 @@ function applySplash(gtaDir, enabled, render, version) {
     return "restored";
   }
   if (isOurs && outVersion === String(version)) return "unchanged";
-  if (!isOurs && !fs.existsSync(backup)) fs.writeFileSync(backup, current); // file asli / mod milik user
+  if (!isOurs && !fs.existsSync(backup)) fs.writeFileSync(backup, current);
   const result = rebuildTxd(fs.readFileSync(backup), render);
   fs.writeFileSync(marker, hash(result.buffer) + " " + version);
   fs.writeFileSync(file, result.buffer);

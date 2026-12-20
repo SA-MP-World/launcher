@@ -150,7 +150,7 @@
   const sidebarLogo = document.getElementById("sidebar-logo");
   const modalBanner = document.getElementById("modal-banner");
 
-  // Unduh dan decode gambar di belakang layar, supaya tidak tampil setengah.
+  // Download and decode images off-screen to avoid partial renders.
   function loadImage(url) {
     let entry = imageCache.get(url);
     if (entry) return entry;
@@ -176,7 +176,7 @@
     return url && loadImage(url).status === "ready" ? url : "";
   }
 
-  // null = tidak ada banner, "" = masih diunduh.
+  // null means no banner; empty string means still loading.
   function pickBanner(artwork) {
     if (!artwork) return null;
     const light = document.body.classList.contains("theme-light");
@@ -191,7 +191,7 @@
     img.classList.toggle("is-loading", url === "");
     img.hidden = url === null;
     if (url === "") {
-      // Gambar transparan, agar tidak muncul garis tepi saat memuat.
+      // Transparent placeholder prevents a visible border while loading.
       img.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
     } else if (!url) {
       img.removeAttribute("src");
@@ -211,7 +211,7 @@
     serversTableBody.querySelectorAll(".server-row").forEach(applyRowLogo);
   }
 
-  // Tanpa logo (server SA-MP biasa) tampil huruf awal nama server.
+  // Fall back to the server's initial letter when no logo is available.
   function applyRowLogo(row) {
     const key = serverKey(row.dataset.host, row.dataset.port);
     const avatar = row.querySelector(".server-avatar");
@@ -234,10 +234,10 @@
   async function fetchAndCacheArtwork(host, port) {
     try {
       const artwork = await window.sampLauncher.getServerArtwork(host, port);
-      // Jika query gagal, pertahankan gambar yang sudah pernah didapat.
+      // Keep the previously loaded image if the query fails.
       if (artwork) {
         artworkCache[serverKey(host, port)] = artwork;
-        // Muat semua sekarang, jadi sudah siap saat sidebar/popup dibuka.
+        // Preload images now so sidebars and popups open immediately.
         [artwork.logo, artwork.bannerLight, artwork.bannerDark].forEach(usableUrl);
         renderArtwork();
       }
@@ -325,7 +325,7 @@
     const combinedServers = savedServers.concat(RECOMMENDED_SERVERS);
     await Promise.all(combinedServers.map((srv) => fetchAndCacheServerStatus(srv.host, srv.port)));
     renderServersTable();
-    // Tidak di-await supaya daftar server tidak menunggu gambar.
+    // Intentionally not awaited so the server list does not block on images.
     combinedServers.forEach((srv) => fetchAndCacheArtwork(srv.host, srv.port));
   }
 
