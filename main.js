@@ -1,7 +1,7 @@
 const { app, BrowserWindow, screen, ipcMain, dialog, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
-const { spawn, exec } = require("child_process");
+const { spawn, exec, execFile } = require("child_process");
 const https = require("https");
 const http = require("http");
 const crypto = require("crypto");
@@ -46,15 +46,6 @@ const REPAIR_COMPONENT_DEFINITIONS = [
     getDestPath: function () {
       const base = app.isPackaged ? process.resourcesPath : __dirname;
       return path.join(base, "bin", "client", "saworld-client.dll");
-    }
-  },
-  {
-    id: "file_detect",
-    label: "FileDetect.asi",
-    url: "https://raw.githubusercontent.com/SA-MP-World/launcher/refs/heads/main/bin/AC/FileDetect.asi",
-    getDestPath: function () {
-      const base = app.isPackaged ? process.resourcesPath : __dirname;
-      return path.join(base, "bin", "AC", "FileDetect.asi");
     }
   }
 ];
@@ -748,6 +739,7 @@ function startDiscordActivityAutoRefresh() {
   if (activityRefreshTimer) {
     clearInterval(activityRefreshTimer);
   }
+  startCpuTempPolling();
 
   activityRefreshTimer = setInterval(async () => {
     // Can be toggled from the in-game pause menu.
@@ -773,6 +765,11 @@ function startDiscordActivityAutoRefresh() {
     const status = await fetchServerStatus(session.host, session.port);
     if (activeSession !== session) return;
     if (status) {
+      if (typeof status.ping === "number") {
+        try {
+          fs.writeFileSync(path.join(app.getPath("userData"), "perf-ping.txt"), String(Math.round(status.ping)));
+        } catch (err) { }
+      }
       setDiscordPlayingActivity(session.host, session.port, status.serverName, status.online, status.max);
     }
 
@@ -803,17 +800,8 @@ function startDiscordActivityAutoRefresh() {
     }
 
     if (hasSeenPlayerOnline) {
-      // Servers with >100 players can return empty or partial lists, so do not treat that as leaving.
-      const onlineCount = status && typeof status.online === "number" ? status.online : -1;
-      if (onlineCount < 0 || playersResult.players.length < onlineCount - 1) {
-        return;
-      }
-      playerMissCount++;
-      if (playerMissCount < DISCORD_PLAYER_MISS_LIMIT) {
-        return;
-      }
-      writeLog("INFO", session.playerName + " sudah tidak terdaftar di server, menghapus Discord Rich Presence.");
-      clearDiscordActivity();
+      // Servers may rename the player in-game (e.g. UCP to character name).
+      // Rely on monitorGtaProcessForDiscord() to clear presence when gta_sa.exe exits.
       return;
     }
 
@@ -824,11 +812,59 @@ function startDiscordActivityAutoRefresh() {
   }, DISCORD_ACTIVITY_REFRESH_MS);
 }
 
+let cpuTempTimer = null;
+let cpuTempInFlight = false;
+
+function pollCpuTemp() {
+  if (process.platform !== "win32" || cpuTempInFlight || !activeSession) return;
+  cpuTempInFlight = true;
+  const script =
+    "$t = $null; " +
+    "$lhm = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction SilentlyContinue | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU|Core|Tctl|Tdie|Package' } | Select-Object -First 1; " +
+    "if ($lhm -and $lhm.Value -gt 10) { $t = [math]::Round($lhm.Value) } " +
+    "else { $ohm = Get-CimInstance -Namespace root/OpenHardwareMonitor -ClassName Sensor -ErrorAction SilentlyContinue | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU|Core|Tctl|Tdie|Package' } | Select-Object -First 1; " +
+    "if ($ohm -and $ohm.Value -gt 10) { $t = [math]::Round($ohm.Value) } " +
+    "else { $z = Get-CimInstance -Namespace root/cimv2 -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | Select-Object -First 1; " +
+    "if ($z -and $z.HighPrecisionTemperature -gt 2732) { $t = [math]::Round(($z.HighPrecisionTemperature / 10.0) - 273.15) } " +
+    "elseif ($z -and $z.Temperature -gt 273) { $t = [math]::Round($z.Temperature - 273.15) } " +
+    "else { $w = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Select-Object -First 1; " +
+    "if ($w -and $w.CurrentTemperature -gt 2732) { $t = [math]::Round(($w.CurrentTemperature / 10.0) - 273.15) } } } }; " +
+    "if ($t -ne $null) { $t }";
+  execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+    cpuTempInFlight = false;
+    if (err || !activeSession) return;
+    const val = parseInt(String(stdout || "").trim(), 10);
+    if (Number.isFinite(val) && val >= 10 && val <= 115) {
+      try {
+        fs.writeFileSync(path.join(app.getPath("userData"), "perf-cpu-temp.txt"), String(val));
+      } catch (e) { }
+    }
+  });
+}
+
+function startCpuTempPolling() {
+  stopCpuTempPolling();
+  if (process.platform !== "win32") return;
+  pollCpuTemp();
+  cpuTempTimer = setInterval(pollCpuTemp, 4000);
+}
+
+function stopCpuTempPolling() {
+  if (cpuTempTimer) {
+    clearInterval(cpuTempTimer);
+    cpuTempTimer = null;
+  }
+  try {
+    fs.rmSync(path.join(app.getPath("userData"), "perf-cpu-temp.txt"), { force: true });
+  } catch (e) { }
+}
+
 function stopDiscordActivityAutoRefresh() {
   if (activityRefreshTimer) {
     clearInterval(activityRefreshTimer);
     activityRefreshTimer = null;
   }
+  stopCpuTempPolling();
 }
 
 function clearDiscordActivity() {
@@ -840,6 +876,9 @@ function clearDiscordActivity() {
   activeSession = null;
   hasSeenPlayerOnline = false;
   sessionJoinedAt = null;
+  try {
+    fs.rmSync(path.join(app.getPath("userData"), "perf-ping.txt"), { force: true });
+  } catch (err) { }
   stopDiscordActivityAutoRefresh();
 
   if (!discordReady || !discordClient || !discordClient.user) {
@@ -1263,30 +1302,6 @@ function resolveClientDllPath() {
   return path.join(base, "saworld-client.dll");
 }
 
-function resolveAnticheatDir() {
-  const base = app.isPackaged
-    ? path.join(process.resourcesPath, "bin", "AC")
-    : path.join(__dirname, "bin", "AC");
-  return base;
-}
-
-function ensureAnticheatInstalled(gtaSaDirectory) {
-  const anticheatDir = resolveAnticheatDir();
-  const srcPath = path.join(anticheatDir, "FileDetect.asi");
-  const destPath = path.join(gtaSaDirectory, "FileDetect.asi");
-
-  if (!fs.existsSync(srcPath)) {
-    return { success: false, message: "FileDetect.asi tidak ditemukan di: " + srcPath };
-  }
-
-  try {
-    fs.copyFileSync(srcPath, destPath);
-    return { success: true };
-  } catch (err) {
-    return { success: false, message: err.message };
-  }
-}
-
 function isCleoInstalled(gtaSaDirectory) {
   try {
     const cleoFolderPath = path.join(gtaSaDirectory, CLEO_FOLDER_NAME);
@@ -1522,7 +1537,7 @@ function isGameFolderWritable(dir) {
   try {
     fs.writeFileSync(probe, "");
     fs.unlinkSync(probe);
-    for (const name of ["mouse.png", "sampgui.png", "samp.dll", "FileDetect.asi"]) {
+    for (const name of ["mouse.png", "sampgui.png", "samp.dll"]) {
       const file = path.join(dir, name);
       if (fs.existsSync(file)) fs.closeSync(fs.openSync(file, "r+"));
     }
@@ -1885,15 +1900,6 @@ ipcMain.handle("launch-samp", async (event, payload) => {
     return {
       success: false,
       message: "Gagal menyiapkan mouse.png/sampgui.png: " + customAssetsResult.message
-    };
-  }
-
-  const anticheatResult = ensureAnticheatInstalled(gtaSaDirectory);
-  if (!anticheatResult.success) {
-    writeLog("ERROR", "Gagal menyiapkan anticheat FileDetect.asi: " + anticheatResult.message);
-    return {
-      success: false,
-      message: "Gagal menyiapkan anticheat FileDetect.asi: " + anticheatResult.message
     };
   }
 
