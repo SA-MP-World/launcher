@@ -8,163 +8,12 @@ Var GtaSaDirPage
 Var GtaSaDirText
 Var GtaSaDirBrowseButton
 Var GtaSaDirValue
-Var DesktopShortcutCheckbox
-Var DesktopShortcutChoice
 Var FoundAppExeName
-
-Var AlreadyInstalled
-Var ExistingInstallDir
-Var ExistingVersion
-Var InstallAction ; "install", "update", or "reinstall"
-
-Var ExistingInstallPage
-Var RadioUpdate
-Var RadioReinstall
-Var RadioUninstall
-Var StatusLabel
-
-# Redefine isUpdated so electron-builder honors our dynamic selection (update vs reinstall)
-!undef isUpdated
-!define isUpdated '$InstallAction == "update"'
-
-# Detect existing installation in .onInit.
-!macro customInit
-  StrCpy $AlreadyInstalled "0"
-  StrCpy $ExistingInstallDir ""
-  StrCpy $ExistingVersion ""
-  StrCpy $InstallAction "install"
-
-  ReadRegStr $0 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
-  ${If} $0 != ""
-    StrCpy $ExistingInstallDir $0
-  ${Else}
-    ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
-    ${If} $0 != ""
-      StrCpy $ExistingInstallDir $0
-    ${EndIf}
-  ${EndIf}
-
-  ReadRegStr $1 HKLM "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion"
-  ${If} $1 != ""
-    StrCpy $ExistingVersion $1
-  ${Else}
-    ReadRegStr $1 HKCU "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion"
-    ${If} $1 != ""
-      StrCpy $ExistingVersion $1
-    ${EndIf}
-  ${EndIf}
-
-  ${If} $ExistingInstallDir != ""
-    ${If} ${FileExists} "$ExistingInstallDir\${APP_EXECUTABLE_FILENAME}"
-    ${OrIf} ${FileExists} "$ExistingInstallDir\${UNINSTALL_FILENAME}"
-      StrCpy $AlreadyInstalled "1"
-    ${EndIf}
-  ${EndIf}
-
-  ${If} $AlreadyInstalled == "0"
-    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-      StrCpy $AlreadyInstalled "1"
-      StrCpy $ExistingInstallDir "$INSTDIR"
-    ${EndIf}
-  ${EndIf}
-
-  ${If} $AlreadyInstalled == "1"
-    ${If} $ExistingVersion == ""
-      StrCpy $ExistingVersion "Lama"
-    ${EndIf}
-    StrCpy $InstallAction "update"
-  ${EndIf}
-
-  # Honor --updated when launched from the background auto-updater.
-  ${StdUtils.TestParameter} $R9 "updated"
-  ${If} $R9 == "true"
-    StrCpy $InstallAction "update"
-  ${EndIf}
-!macroend
-
-# Existing installation action page (Update / Reinstall / Uninstall).
-Function ExistingInstallPageCreate
-  ${If} $AlreadyInstalled != "1"
-    Abort # Skip this page entirely for fresh installations
-  ${EndIf}
-
-  !insertmacro MUI_HEADER_TEXT "Deteksi Instalasi" "SA:MP World sudah terpasang di komputer ini"
-
-  nsDialogs::Create 1018
-  Pop $ExistingInstallPage
-  ${If} $ExistingInstallPage == error
-    Abort
-  ${EndIf}
-
-  ${NSD_CreateLabel} 0 0 100% 28u "SA:MP World (versi $ExistingVersion) terdeteksi di:$\r$\n$ExistingInstallDir$\r$\n$\r$\nSilakan pilih tindakan yang ingin Anda lakukan:"
-  Pop $StatusLabel
-
-  ${NSD_CreateRadioButton} 10u 34u 95% 12u "Perbarui / Update ke versi terbaru (v${VERSION}) [Rekomendasi]"
-  Pop $RadioUpdate
-  ${NSD_SetState} $RadioUpdate ${BST_CHECKED}
-
-  ${NSD_CreateLabel} 22u 48u 90% 16u "Memperbarui file launcher ke versi terbaru. Folder GTA San Andreas dan data akun Anda tetap aman."
-  Pop $0
-
-  ${NSD_CreateRadioButton} 10u 68u 95% 12u "Pasang Ulang / Reinstall Bersih"
-  Pop $RadioReinstall
-
-  ${NSD_CreateLabel} 22u 82u 90% 16u "Memasang ulang seluruh komponen dari awal. Anda dapat memilih kembali folder instalasi dan konfigurasi GTA San Andreas."
-  Pop $0
-
-  ${NSD_CreateRadioButton} 10u 102u 95% 12u "Copot Pemasangan / Uninstall"
-  Pop $RadioUninstall
-
-  ${NSD_CreateLabel} 22u 116u 90% 14u "Membuka wizard uninstaller untuk menghapus SA:MP World dari komputer Anda."
-  Pop $0
-
-  nsDialogs::Show
-FunctionEnd
-
-Function ExistingInstallPageLeave
-  ${NSD_GetState} $RadioUninstall $0
-  ${If} $0 == ${BST_CHECKED}
-    MessageBox MB_ICONQUESTION|MB_YESNO "Apakah Anda yakin ingin menghapus (uninstall) SA:MP World dari komputer ini?" IDYES do_uninstall IDNO cancel_uninstall
-
-    cancel_uninstall:
-      Abort
-
-    do_uninstall:
-      ReadRegStr $1 HKLM "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
-      ${If} $1 == ""
-        ReadRegStr $1 HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
-      ${EndIf}
-
-      ${If} $1 != ""
-        Exec "$1"
-        Quit
-      ${Else}
-        ${If} ${FileExists} "$ExistingInstallDir\${UNINSTALL_FILENAME}"
-          Exec '"$ExistingInstallDir\${UNINSTALL_FILENAME}"'
-          Quit
-        ${Else}
-          MessageBox MB_ICONSTOP|MB_OK "Uninstaller tidak ditemukan di folder $ExistingInstallDir"
-          Abort
-        ${EndIf}
-      ${EndIf}
-  ${EndIf}
-
-  ${NSD_GetState} $RadioReinstall $0
-  ${If} $0 == ${BST_CHECKED}
-    StrCpy $InstallAction "reinstall"
-  ${Else}
-    StrCpy $InstallAction "update"
-    StrCpy $INSTDIR "$ExistingInstallDir"
-  ${EndIf}
-FunctionEnd
+Var FoundUninstExeName
 
 # GTA San Andreas directory configuration page.
 Function GtaSaDirPageCreate
-  ${If} $InstallAction == "update"
-    Abort # Skip GTA SA folder configuration during update (preserved in launcher config)
-  ${EndIf}
-
-  !insertmacro MUI_HEADER_TEXT "Folder GTA San Andreas" "Pilih lokasi folder game GTA San Andreas Anda"
+  !insertmacro MUI_HEADER_TEXT "GTA San Andreas Folder" "Choose your game installation folder"
 
   nsDialogs::Create 1018
   Pop $GtaSaDirPage
@@ -172,7 +21,7 @@ Function GtaSaDirPageCreate
     Abort
   ${EndIf}
 
-  ${NSD_CreateLabel} 0 0 100% 24u "Pilih folder instalasi GTA San Andreas (folder yang berisi gta_sa.exe). Ini bisa diubah lagi nanti lewat menu Setting di dalam launcher."
+  ${NSD_CreateLabel} 0 4u 100% 20u "Select the folder containing gta_sa.exe (you can change this later in Settings)."
   Pop $0
 
   ${If} $GtaSaDirValue == ""
@@ -198,22 +47,18 @@ Function GtaSaDirPageCreate
     ${EndIf}
   ${EndIf}
 
-  ${NSD_CreateText} 0 30u 70% 12u "$GtaSaDirValue"
+  ${NSD_CreateText} 0 28u 70% 13u "$GtaSaDirValue"
   Pop $GtaSaDirText
 
-  ${NSD_CreateButton} 73% 29u 27% 14u "Browse..."
+  ${NSD_CreateButton} 73% 27u 27% 15u "Browse..."
   Pop $GtaSaDirBrowseButton
   ${NSD_OnClick} $GtaSaDirBrowseButton GtaSaDirBrowseOnClick
-
-  ${NSD_CreateCheckbox} 0 55u 100% 12u "Buat shortcut SAMP World di Desktop"
-  Pop $DesktopShortcutCheckbox
-  ${NSD_SetState} $DesktopShortcutCheckbox ${BST_CHECKED}
 
   nsDialogs::Show
 FunctionEnd
 
 Function GtaSaDirBrowseOnClick
-  nsDialogs::SelectFolderDialog "Pilih folder instalasi GTA San Andreas" ""
+  nsDialogs::SelectFolderDialog "Select GTA San Andreas folder" ""
   Pop $0
   ${If} $0 != error
     ${NSD_SetText} $GtaSaDirText "$0"
@@ -222,17 +67,16 @@ FunctionEnd
 
 Function GtaSaDirPageLeave
   ${NSD_GetText} $GtaSaDirText $GtaSaDirValue
-  ${NSD_GetState} $DesktopShortcutCheckbox $DesktopShortcutChoice
 
   ${If} $GtaSaDirValue == ""
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Folder GTA San Andreas belum dipilih. Kamu tetap bisa mengaturnya nanti lewat menu Setting di launcher."
+    MessageBox MB_ICONEXCLAMATION|MB_OK "No GTA SA folder selected. You can set it later in Settings."
     Return
   ${EndIf}
 
   IfFileExists "$GtaSaDirValue\gta_sa.exe" gtasa_found gtasa_not_found
 
   gtasa_not_found:
-    MessageBox MB_ICONEXCLAMATION|MB_YESNO "gta_sa.exe tidak ditemukan di folder itu. Tetap lanjutkan tanpa mengatur directory sekarang?" IDYES gtasa_skip IDNO gtasa_retry
+    MessageBox MB_ICONEXCLAMATION|MB_YESNO "gta_sa.exe was not found in this folder. Continue anyway?" IDYES gtasa_skip IDNO gtasa_retry
     gtasa_retry:
       Abort
     gtasa_skip:
@@ -245,16 +89,62 @@ FunctionEnd
 
 !macro customWelcomePage
   !insertMacro MUI_PAGE_WELCOME
-  Page custom ExistingInstallPageCreate ExistingInstallPageLeave
   Page custom GtaSaDirPageCreate GtaSaDirPageLeave
 !macroend
 
 !macro FindAppExeOnce
   ${If} $FoundAppExeName == ""
-    FindFirst $9 $FoundAppExeName "$INSTDIR\*.exe"
-    FindClose $9
+    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      StrCpy $FoundAppExeName "${APP_EXECUTABLE_FILENAME}"
+    ${Else}
+      FindFirst $9 $FoundAppExeName "$INSTDIR\*.exe"
+      FindClose $9
+    ${EndIf}
   ${EndIf}
 !macroend
+
+Function EnsureGtaSaUninstallShortcut
+  # Load saved GTA SA path if the directory page was skipped (e.g. during update).
+  ${If} $GtaSaDirValue == ""
+    SetShellVarContext current
+    ${If} ${FileExists} "$APPDATA\SAMP World\pending-gtasa-path.txt"
+      FileOpen $0 "$APPDATA\SAMP World\pending-gtasa-path.txt" r
+      FileRead $0 $1
+      FileClose $0
+      ${If} ${FileExists} "$1\gta_sa.exe"
+        StrCpy $GtaSaDirValue "$1"
+      ${EndIf}
+    ${EndIf}
+    ${If} $installMode == "all"
+      SetShellVarContext all
+    ${EndIf}
+  ${EndIf}
+
+  ${If} $GtaSaDirValue != ""
+    # Strip trailing backslash if present.
+    StrCpy $2 $GtaSaDirValue "" -1
+    ${If} $2 == "\"
+      StrCpy $GtaSaDirValue $GtaSaDirValue -1
+    ${EndIf}
+
+    # Resolve the uninstaller dynamically so we do not depend on define order.
+    StrCpy $FoundUninstExeName ""
+    ${If} ${FileExists} "$INSTDIR\Uninstall ${PRODUCT_FILENAME}.exe"
+      StrCpy $FoundUninstExeName "Uninstall ${PRODUCT_FILENAME}.exe"
+    ${ElseIf} ${FileExists} "$INSTDIR\Uninstall SAMP World.exe"
+      StrCpy $FoundUninstExeName "Uninstall SAMP World.exe"
+    ${Else}
+      FindFirst $8 $FoundUninstExeName "$INSTDIR\Uninstall*.exe"
+      FindClose $8
+    ${EndIf}
+
+    Delete "$GtaSaDirValue\Uninstall SAMP World.lnk"
+    ${If} $FoundUninstExeName != ""
+    ${AndIf} ${FileExists} "$INSTDIR\$FoundUninstExeName"
+      CreateShortCut "$GtaSaDirValue\Uninstall SA-MP World.lnk" "$INSTDIR\$FoundUninstExeName" "" "$INSTDIR\$FoundUninstExeName" 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 !macro customInstall
   !insertmacro FindAppExeOnce
@@ -264,10 +154,14 @@ FunctionEnd
     StrCpy $1 $GtaSaDirValue "" -1
     ${If} $1 != "\"
     ${AndIf} ${FileExists} "$GtaSaDirValue\gta_sa.exe"
-      DetailPrint "Menyiapkan izin folder GTA San Andreas..."
+      DetailPrint "Configuring GTA San Andreas folder permissions..."
       nsExec::Exec '"$SYSDIR\icacls.exe" "$GtaSaDirValue" /grant *S-1-5-32-545:(OI)(CI)M /T /C /Q'
       Pop $0
     ${EndIf}
+
+    # Persist the GTA SA path in the registry so the uninstaller can clean up shortcuts
+    # even after the launcher consumes and removes pending-gtasa-path.txt.
+    WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" "GtaSaDirectory" "$GtaSaDirValue"
 
     # perMachine maps $APPDATA to ProgramData, while the launcher reads the user's AppData.
     SetShellVarContext current
@@ -280,18 +174,110 @@ FunctionEnd
     ${If} $installMode == "all"
       SetShellVarContext all
     ${EndIf}
-
-    ${If} $FoundAppExeName != ""
-      CreateShortCut "$GtaSaDirValue\Buka SAMP World.lnk" "$INSTDIR\$FoundAppExeName" "" "$INSTDIR\$FoundAppExeName" 0
-    ${EndIf}
   ${EndIf}
 
-  ${If} $DesktopShortcutChoice == ${BST_CHECKED}
-  ${OrIf} $InstallAction == "update"
-    ${If} $FoundAppExeName != ""
-      CreateShortCut "$DESKTOP\SAMP World.lnk" "$INSTDIR\$FoundAppExeName" "" "$INSTDIR\$FoundAppExeName" 0
+  # Always place the uninstaller shortcut inside the GTA SA folder, never on Desktop.
+  Call EnsureGtaSaUninstallShortcut
+
+  # Refresh an existing Desktop shortcut in place (migrating the legacy name).
+  ${If} $FoundAppExeName != ""
+    ${If} ${FileExists} "$DESKTOP\SAMP World.lnk"
+      Delete "$DESKTOP\SAMP World.lnk"
+      CreateShortCut "$DESKTOP\SA-MP World.lnk" "$INSTDIR\$FoundAppExeName" "" "$INSTDIR\$FoundAppExeName" 0
+    ${ElseIf} ${FileExists} "$DESKTOP\SA-MP World.lnk"
+      CreateShortCut "$DESKTOP\SA-MP World.lnk" "$INSTDIR\$FoundAppExeName" "" "$INSTDIR\$FoundAppExeName" 0
     ${EndIf}
   ${EndIf}
 !macroend
 
+Function CreateFinishShortcuts
+  !insertmacro FindAppExeOnce
+
+  ${If} $FoundAppExeName != ""
+    Delete "$DESKTOP\SAMP World.lnk"
+    CreateShortCut "$DESKTOP\SA-MP World.lnk" "$INSTDIR\$FoundAppExeName" "" "$INSTDIR\$FoundAppExeName" 0
+  ${EndIf}
+
+  Call EnsureGtaSaUninstallShortcut
+
+  ${If} $GtaSaDirValue != ""
+    Delete "$GtaSaDirValue\Buka SAMP World.lnk"
+    Delete "$GtaSaDirValue\SAMP World.lnk"
+    ${If} $FoundAppExeName != ""
+      CreateShortCut "$GtaSaDirValue\SA-MP World.lnk" "$INSTDIR\$FoundAppExeName" "" "$INSTDIR\$FoundAppExeName" 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+!macro customFinishPage
+  !ifndef HIDE_RUN_AFTER_FINISH
+    Function StartApp
+      ${if} ${isUpdated}
+        StrCpy $1 "--updated"
+      ${else}
+        StrCpy $1 ""
+      ${endif}
+      ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+    FunctionEnd
+
+    !define MUI_FINISHPAGE_RUN
+    !define MUI_FINISHPAGE_RUN_TEXT "Run SA:MP World now"
+    !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
+  !endif
+
+  !define MUI_FINISHPAGE_SHOWREADME ""
+  !define MUI_FINISHPAGE_SHOWREADME_TEXT "Create launcher shortcuts (Desktop & GTA SA folder)"
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION "CreateFinishShortcuts"
+
+  !insertmacro MUI_PAGE_FINISH
+!macroend
+
+!endif # BUILD_UNINSTALLER
+
+!ifdef BUILD_UNINSTALLER
+Var UninstallGtaSaDir
+
+!macro customUnInit
+  # Read saved GTA SA path before electron-builder deletes INSTALL_REGISTRY_KEY.
+  StrCpy $UninstallGtaSaDir ""
+  ReadRegStr $UninstallGtaSaDir HKLM "${INSTALL_REGISTRY_KEY}" "GtaSaDirectory"
+  ${If} $UninstallGtaSaDir == ""
+    ReadRegStr $UninstallGtaSaDir HKCU "${INSTALL_REGISTRY_KEY}" "GtaSaDirectory"
+  ${EndIf}
+  ${If} $UninstallGtaSaDir == ""
+    SetShellVarContext current
+    ${If} ${FileExists} "$APPDATA\SAMP World\pending-gtasa-path.txt"
+      FileOpen $0 "$APPDATA\SAMP World\pending-gtasa-path.txt" r
+      FileRead $0 $UninstallGtaSaDir
+      FileClose $0
+    ${EndIf}
+    ${If} $installMode == "all"
+      SetShellVarContext all
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro customUnInstall
+  ${If} $UninstallGtaSaDir != ""
+    StrCpy $2 $UninstallGtaSaDir "" -1
+    ${If} $2 == "\"
+      StrCpy $UninstallGtaSaDir $UninstallGtaSaDir -1
+    ${EndIf}
+    Delete "$UninstallGtaSaDir\SA-MP World.lnk"
+    Delete "$UninstallGtaSaDir\Uninstall SA-MP World.lnk"
+    Delete "$UninstallGtaSaDir\Buka SAMP World.lnk"
+    Delete "$UninstallGtaSaDir\SAMP World.lnk"
+    Delete "$UninstallGtaSaDir\Uninstall SAMP World.lnk"
+  ${EndIf}
+
+  SetShellVarContext current
+  Delete "$DESKTOP\SA-MP World.lnk"
+  Delete "$DESKTOP\SAMP World.lnk"
+  SetShellVarContext all
+  Delete "$DESKTOP\SA-MP World.lnk"
+  Delete "$DESKTOP\SAMP World.lnk"
+  ${If} $installMode != "all"
+    SetShellVarContext current
+  ${EndIf}
+!macroend
 !endif # BUILD_UNINSTALLER

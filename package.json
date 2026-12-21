@@ -82,11 +82,11 @@
     "nsis": {
       "oneClick": false,
       "perMachine": true,
-      "allowToChangeInstallationDirectory": true,
+      "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": false,
       "createStartMenuShortcut": true,
       "artifactName": "SAMP-World-Setup.exe",
-      "shortcutName": "SAMP World",
+      "shortcutName": "SA-MP World",
       "include": "installer.nsh",
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
