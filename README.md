@@ -21,8 +21,8 @@ SAMP-World/
 ├── package-lock.json
 ├── main.js
 ├── preload.js
-├── splash.js
 ├── installer.nsh
+├── generate-installer-graphics.ps1
 ├── LICENSE
 ├── README.md
 ├── assets/
@@ -48,6 +48,16 @@ SAMP-World/
 │       ├── 037-R4/
 │       ├── 037-R5/
 │       └── 03DL/
+├── plugin/
+│   ├── main.cpp
+│   ├── loader.cpp
+│   ├── config.h
+│   ├── log.h
+│   ├── build.sh
+│   ├── MinHook-LICENSE.txt
+│   ├── imgui/
+│   ├── include/
+│   └── src/
 └── renderer/
     ├── index.html
     ├── style.css

@@ -9,7 +9,6 @@ const { Client: DiscordRpcClient } = require("@xhayper/discord-rpc");
 const { createExtractorFromFile } = require("node-unrar-js");
 const AdmZip = require("adm-zip");
 const { nativeImage } = require("electron");
-const { applySplash } = require("./splash");
 
 const CLEO_DOWNLOAD_URL = "https://raw.githubusercontent.com/derrick0930/mods-saworld/refs/heads/main/cleo.rar";
 const CLEO_FOLDER_NAME = "CLEO";
@@ -859,6 +858,254 @@ function stopCpuTempPolling() {
   } catch (e) { }
 }
 
+const RECOMMENDED_SERVERS = [{ host: "51.254.139.153", port: 7777 }];
+const BROWSER_SERVERS_PATH = path.join(app.getPath("userData"), "browser-servers.txt");
+const BROWSER_ACTION_PATH = path.join(app.getPath("userData"), "browser-action.txt");
+let browserRefreshTimer = null;
+let browserActionTimer = null;
+let browserRefreshInFlight = false;
+let switchInProgress = false;
+let gtaMonitorTimer = null;
+let browserSession = null;
+
+function sanitizeTsv(value) {
+  return String(value == null ? "" : value).replace(/[\t\r\n]+/g, " ").trim();
+}
+
+function getCombinedBrowserServers() {
+  const seen = new Set();
+  const list = [];
+  const pushUnique = (source, host, port) => {
+    const h = String(host || "").trim();
+    const p = parseInt(port, 10);
+    if (!h || !Number.isInteger(p) || p <= 0 || p > 65535) return;
+    const key = h + ":" + p;
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push({ source, host: h, port: p });
+  };
+  for (const s of readServers()) pushUnique("favorite", s.host, s.port);
+  for (const s of RECOMMENDED_SERVERS) pushUnique("recommended", s.host, s.port);
+  const cur = activeSession || browserSession;
+  if (cur) pushUnique("favorite", cur.host, cur.port);
+  return list;
+}
+
+function writeBrowserSnapshot(session, rows) {
+  const cfg = readConfig();
+  const currentVersion = (session && session.sampVersion) || cfg.lastSampVersion || DEFAULT_SAMP_VERSION;
+  const lines = [
+    [
+      "CURRENT",
+      sanitizeTsv(session ? session.host : ""),
+      String(session ? session.port : 0),
+      sanitizeTsv(session ? (session.playerName || "") : ""),
+      sanitizeTsv(currentVersion)
+    ].join("\t")
+  ];
+  for (const r of rows) {
+    lines.push(
+      [
+        "SERVER",
+        sanitizeTsv(r.source),
+        sanitizeTsv(r.host),
+        String(r.port),
+        String(r.online),
+        String(r.max),
+        String(r.ping),
+        String(r.locked),
+        sanitizeTsv(r.name),
+        sanitizeTsv(r.gamemode),
+        sanitizeTsv(r.version)
+      ].join("\t")
+    );
+  }
+  const tmpPath = BROWSER_SERVERS_PATH + ".tmp";
+  fs.mkdirSync(path.dirname(BROWSER_SERVERS_PATH), { recursive: true });
+  fs.writeFileSync(tmpPath, lines.join("\n") + "\n", "utf8");
+  fs.renameSync(tmpPath, BROWSER_SERVERS_PATH);
+}
+
+async function writeBrowserServersFile() {
+  const session = activeSession || browserSession;
+  if (browserRefreshInFlight || !session) return;
+  browserRefreshInFlight = true;
+  try {
+    const servers = getCombinedBrowserServers();
+    // Write an immediate snapshot so F9 is populated before UDP queries finish.
+    if (!fs.existsSync(BROWSER_SERVERS_PATH)) {
+      writeBrowserSnapshot(
+        session,
+        servers.map((srv) => ({
+          source: srv.source,
+          host: srv.host,
+          port: srv.port,
+          online: -1,
+          max: 0,
+          ping: -1,
+          locked: 0,
+          name: srv.host + ":" + srv.port,
+          gamemode: "-",
+          version: "-"
+        }))
+      );
+    }
+    const results = await Promise.all(
+      servers.map(async (srv) => {
+        const status = await fetchServerStatus(srv.host, srv.port);
+        return { srv, status };
+      })
+    );
+    if (!activeSession && !browserSession) return;
+    writeBrowserSnapshot(
+      activeSession || browserSession,
+      results.map(({ srv, status }) => ({
+        source: srv.source,
+        host: srv.host,
+        port: srv.port,
+        online: status && status.connected ? Number(status.online) || 0 : -1,
+        max: status && status.connected ? Number(status.max) || 0 : 0,
+        ping: status && status.connected && typeof status.ping === "number" ? Math.round(status.ping) : -1,
+        locked: status && status.locked ? 1 : 0,
+        name: status && status.serverName ? status.serverName : srv.host + ":" + srv.port,
+        gamemode: status && status.gamemode ? status.gamemode : "-",
+        version: status && status.version ? status.version : "-"
+      }))
+    );
+  } catch (err) {
+    writeLog("WARN", "Gagal menulis browser-servers.txt: " + err.message);
+  } finally {
+    browserRefreshInFlight = false;
+  }
+}
+
+function killGtaProcessAndWait(timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") {
+      resolve();
+      return;
+    }
+    exec('taskkill /IM "' + GTA_PROCESS_NAME + '" /F', () => {
+      const started = Date.now();
+      const poll = () => {
+        isGtaProcessRunning((isRunning, checkFailed) => {
+          if (checkFailed || !isRunning || Date.now() - started >= timeoutMs) {
+            resolve();
+            return;
+          }
+          setTimeout(poll, 200);
+        });
+      };
+      setTimeout(poll, 250);
+    });
+  });
+}
+
+async function handleBrowserAction(raw) {
+  const fields = {};
+  for (const line of String(raw || "").split(/\r?\n/)) {
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    fields[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+  }
+  const action = (fields.action || "").toLowerCase();
+  if (action === "refresh") {
+    writeBrowserServersFile();
+    return;
+  }
+  const prevSession = activeSession || browserSession;
+  if ((action !== "switch" && action !== "rejoin") || switchInProgress || !prevSession) {
+    return;
+  }
+
+  const host = action === "rejoin" ? prevSession.host : (fields.host || "").trim();
+  const port = action === "rejoin" ? prevSession.port : parseInt(fields.port, 10);
+  if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) {
+    writeLog("WARN", "Aksi browser server tidak valid: " + action + " " + host + ":" + port);
+    return;
+  }
+
+  switchInProgress = true;
+  writeLog("INFO", "Browser F9 meminta " + action + " ke " + host + ":" + port);
+  try {
+    if (gtaMonitorTimer) {
+      clearInterval(gtaMonitorTimer);
+      gtaMonitorTimer = null;
+    }
+    const cfg = readConfig();
+    const serverKey = host + ":" + port;
+    const playerName =
+      (cfg.serverUsernames && cfg.serverUsernames[serverKey]) ||
+      prevSession.playerName ||
+      cfg.lastUsername ||
+      "";
+    const sampVersion =
+      prevSession.sampVersion || cfg.lastSampVersion || DEFAULT_SAMP_VERSION;
+    const status = await fetchServerStatus(host, port);
+    await killGtaProcessAndWait(5000);
+    const res = await launchSampSession({
+      host,
+      port,
+      playerName,
+      serverName: status && status.serverName ? status.serverName : host + ":" + port,
+      onlinePlayers: status && typeof status.online === "number" ? status.online : 0,
+      maxPlayers: status && typeof status.max === "number" ? status.max : 0,
+      serverPassword: fields.password || "",
+      sampVersion
+    });
+    if (!res || !res.success) {
+      writeLog("ERROR", "Gagal switch/rejoin dari browser F9: " + (res && res.message ? res.message : "unknown"));
+      switchInProgress = false;
+      browserSession = null;
+      stopBrowserSync();
+      clearDiscordActivity();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      return;
+    }
+    writeBrowserServersFile();
+  } finally {
+    switchInProgress = false;
+  }
+}
+
+function checkBrowserActionFile() {
+  if (!fs.existsSync(BROWSER_ACTION_PATH)) return;
+  let raw = "";
+  try {
+    raw = fs.readFileSync(BROWSER_ACTION_PATH, "utf8");
+    fs.rmSync(BROWSER_ACTION_PATH, { force: true });
+  } catch (err) {
+    return;
+  }
+  handleBrowserAction(raw);
+}
+
+function startBrowserSync() {
+  stopBrowserSync();
+  writeBrowserServersFile();
+  browserRefreshTimer = setInterval(writeBrowserServersFile, 15000);
+  browserActionTimer = setInterval(checkBrowserActionFile, 500);
+}
+
+function stopBrowserSync() {
+  if (browserRefreshTimer) {
+    clearInterval(browserRefreshTimer);
+    browserRefreshTimer = null;
+  }
+  if (browserActionTimer) {
+    clearInterval(browserActionTimer);
+    browserActionTimer = null;
+  }
+  if (!switchInProgress) {
+    try { fs.rmSync(BROWSER_SERVERS_PATH, { force: true }); } catch (e) { }
+    try { fs.rmSync(BROWSER_ACTION_PATH, { force: true }); } catch (e) { }
+  }
+}
+
 function stopDiscordActivityAutoRefresh() {
   if (activityRefreshTimer) {
     clearInterval(activityRefreshTimer);
@@ -913,19 +1160,27 @@ function isGtaProcessRunning(callback) {
 }
 
 function monitorGtaProcessForDiscord() {
+  if (gtaMonitorTimer) {
+    clearInterval(gtaMonitorTimer);
+    gtaMonitorTimer = null;
+  }
   setTimeout(() => {
     let hasSeenGtaProcess = false;
     let missCount = 0;
 
     const pollTimer = setInterval(() => {
+      if (switchInProgress) {
+        return;
+      }
       if (!activeSession) {
         clearInterval(pollTimer);
+        if (gtaMonitorTimer === pollTimer) gtaMonitorTimer = null;
         return;
       }
 
       isGtaProcessRunning((isRunning, checkFailed) => {
-        if (checkFailed) {
-          return; // Do not treat a failed process check as the game exiting.
+        if (checkFailed || switchInProgress) {
+          return; // Do not treat a failed process check or server switch as the game exiting.
         }
         if (isRunning) {
           missCount = 0;
@@ -939,6 +1194,9 @@ function monitorGtaProcessForDiscord() {
             return;
           }
           clearInterval(pollTimer);
+          if (gtaMonitorTimer === pollTimer) gtaMonitorTimer = null;
+          browserSession = null;
+          stopBrowserSync();
           clearDiscordActivity();
           if (mainWindow && !mainWindow.isDestroyed()) {
             if (mainWindow.isMinimized()) {
@@ -952,6 +1210,7 @@ function monitorGtaProcessForDiscord() {
         }
       });
     }, GTA_MONITOR_POLL_INTERVAL_MS);
+    gtaMonitorTimer = pollTimer;
   }, GTA_MONITOR_GRACE_PERIOD_MS);
 }
 
@@ -967,7 +1226,7 @@ function readConfig() {
     if (fs.existsSync(CONFIG_PATH)) {
       const raw = fs.readFileSync(CONFIG_PATH, "utf8");
       const parsed = JSON.parse(raw);
-      return {
+      return Object.assign({}, parsed, {
         gtaSaDirectory: typeof parsed.gtaSaDirectory === "string" ? parsed.gtaSaDirectory : "",
         lastUsername: typeof parsed.lastUsername === "string" ? parsed.lastUsername : "",
         serverUsernames: parsed.serverUsernames && typeof parsed.serverUsernames === "object" ? parsed.serverUsernames : {},
@@ -975,7 +1234,7 @@ function readConfig() {
         deviceId: typeof parsed.deviceId === "string" ? parsed.deviceId : "",
         discordRpcEnabled: parsed.discordRpcEnabled !== false,
         customSplashEnabled: parsed.customSplashEnabled !== false
-      };
+      });
     }
   } catch (err) {
     console.error("Gagal membaca config.json:", err.message);
@@ -1097,7 +1356,10 @@ function writeConfig(partialConfig) {
       mergedConfig.serverUsernames = Object.assign({}, currentConfig.serverUsernames, partialConfig.serverUsernames);
     }
     fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(mergedConfig, null, 2), "utf8");
+    // Write atomically so the in-game DLL never reads a partial config.json.
+    const tmpPath = CONFIG_PATH + ".tmp";
+    fs.writeFileSync(tmpPath, JSON.stringify(mergedConfig, null, 2), "utf8");
+    fs.renameSync(tmpPath, CONFIG_PATH);
     return true;
   } catch (err) {
     writeLog("ERROR", "Gagal menyimpan config.json: " + err.message);
@@ -1183,43 +1445,6 @@ function ensureCustomSharedAssetsInstalled(gtaSaDirectory) {
   return { success: true };
 }
 
-// Fits the loading art into the texture without cropping, corrected for screen aspect ratio.
-function getSplashAspect() {
-  const size = screen.getPrimaryDisplay().size;
-  return size.width / size.height;
-}
-
-function renderSplashArt(width, height) {
-  const img = nativeImage.createFromBuffer(fs.readFileSync(path.join(__dirname, "assets", "loadscreen.png"))); // Uses fs for asar compatibility.
-  if (img.isEmpty()) throw new Error("assets/loadscreen.png tidak bisa dibaca");
-  const imgSize = img.getSize();
-  const imgAspect = imgSize.width / imgSize.height;
-  const screenAspect = getSplashAspect() * height / width;
-  let fw = 1, fh = 1;
-  if (screenAspect >= imgAspect) fw = imgAspect / screenAspect; else fh = screenAspect / imgAspect;
-  const w = Math.max(1, Math.round(width * fw)), h = Math.max(1, Math.round(height * fh));
-  const bgra = img.resize({ width: w, height: h, quality: "best" }).toBitmap();
-  const out = Buffer.alloc(width * height * 3);
-  const left = (width - w) >> 1, top = (height - h) >> 1;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const s = (y * w + x) * 4, d = ((top + y) * width + left + x) * 3;
-      out[d] = bgra[s + 2]; out[d + 1] = bgra[s + 1]; out[d + 2] = bgra[s];
-    }
-  }
-  return out;
-}
-
-// Optional feature failures should notify the user without blocking launch.
-function notifyIssue(message) {
-  try {
-    const { Notification } = require("electron");
-    if (Notification.isSupported()) new Notification({ title: "SA-MP World", body: message }).show();
-  } catch (err) {
-    writeLog("WARN", "Notifikasi gagal: " + err.message);
-  }
-}
-
 // Assets for the in-game D3D9 splash overlay drawn by saworld-settings.dll.
 function getJoinedFlagPath() {
   return path.join(app.getPath("userData"), "player-joined.flag");
@@ -1258,19 +1483,11 @@ function syncSplashOverlayAssets(enabled) {
 }
 
 // Splash failures must not block game launch.
-function syncSplash(gtaSaDirectory) {
+function syncSplash() {
   try {
     syncSplashOverlayAssets(readConfig().customSplashEnabled);
   } catch (err) {
     writeLog("WARN", "Overlay splash dilewati: " + err.message);
-  }
-  try {
-    // Keep LOADSCS.txd unmodified; custom splash is drawn by the D3D9 overlay (splash.bmp).
-    const result = applySplash(gtaSaDirectory, false, renderSplashArt, "v3-" + getSplashAspect().toFixed(3));
-    writeLog("INFO", "Splash screen: " + result);
-  } catch (err) {
-    writeLog("WARN", "Splash screen dilewati: " + err.message);
-    notifyIssue("Loading screen kustom gagal dipasang: " + err.message);
   }
 }
 
@@ -1821,7 +2038,7 @@ ipcMain.handle("open-external-url", async (event, payload) => {
   }
 });
 
-ipcMain.handle("launch-samp", async (event, payload) => {
+async function launchSampSession(payload) {
   const host = payload && payload.host ? String(payload.host).trim() : "";
   const port = payload && payload.port ? parseInt(payload.port, 10) : NaN;
   const playerName = payload && payload.playerName ? String(payload.playerName).trim() : "";
@@ -1903,7 +2120,7 @@ ipcMain.handle("launch-samp", async (event, payload) => {
     };
   }
 
-  syncSplash(gtaSaDirectory);
+  syncSplash();
   // Remove legacy ASI build so the pause menu is not loaded twice.
   try {
     fs.rmSync(path.join(gtaSaDirectory, "saworld-settings.asi"), { force: true });
@@ -1974,11 +2191,13 @@ ipcMain.handle("launch-samp", async (event, payload) => {
       "samp_launcher.exe dijalankan (PID " + child.pid + ") versi " + sampVersion + " untuk connect ke " + host + ":" + port + " sebagai " + playerName + "."
     );
 
-    activeSession = { host: host, port: port, playerName: playerName };
+    activeSession = { host: host, port: port, playerName: playerName, sampVersion: sampVersion };
+    browserSession = activeSession;
     hasSeenPlayerOnline = false;
     sessionJoinedAt = Date.now();
     setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPlayers);
     startDiscordActivityAutoRefresh();
+    startBrowserSync();
     monitorGtaProcessForDiscord();
 
     return {
@@ -1992,6 +2211,10 @@ ipcMain.handle("launch-samp", async (event, payload) => {
       message: "Gagal menjalankan samp_launcher.exe: " + error.message
     };
   }
+}
+
+ipcMain.handle("launch-samp", async (event, payload) => {
+  return launchSampSession(payload);
 });
 
 ipcMain.handle("get-settings", async () => {

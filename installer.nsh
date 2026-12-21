@@ -4,7 +4,6 @@
 !ifndef BUILD_UNINSTALLER
 !include "MUI2.nsh"
 
-# Variables for GTA SA Directory configuration
 Var GtaSaDirPage
 Var GtaSaDirText
 Var GtaSaDirBrowseButton
@@ -13,7 +12,6 @@ Var DesktopShortcutCheckbox
 Var DesktopShortcutChoice
 Var FoundAppExeName
 
-# Variables for Existing Install Detection & Choice
 Var AlreadyInstalled
 Var ExistingInstallDir
 Var ExistingVersion
@@ -29,28 +27,23 @@ Var StatusLabel
 !undef isUpdated
 !define isUpdated '$InstallAction == "update"'
 
-# -----------------------------------------------------------------------------
-# Detect existing installation in .onInit via customInit macro
-# -----------------------------------------------------------------------------
+# Detect existing installation in .onInit.
 !macro customInit
   StrCpy $AlreadyInstalled "0"
   StrCpy $ExistingInstallDir ""
   StrCpy $ExistingVersion ""
   StrCpy $InstallAction "install"
 
-  # 1. Check HKLM InstallLocation
   ReadRegStr $0 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
   ${If} $0 != ""
     StrCpy $ExistingInstallDir $0
   ${Else}
-    # Check HKCU InstallLocation
     ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
     ${If} $0 != ""
       StrCpy $ExistingInstallDir $0
     ${EndIf}
   ${EndIf}
 
-  # 2. Check DisplayVersion in Uninstall registry key
   ReadRegStr $1 HKLM "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion"
   ${If} $1 != ""
     StrCpy $ExistingVersion $1
@@ -61,7 +54,6 @@ Var StatusLabel
     ${EndIf}
   ${EndIf}
 
-  # 3. Verify if installation directory actually contains executable or uninstaller
   ${If} $ExistingInstallDir != ""
     ${If} ${FileExists} "$ExistingInstallDir\${APP_EXECUTABLE_FILENAME}"
     ${OrIf} ${FileExists} "$ExistingInstallDir\${UNINSTALL_FILENAME}"
@@ -69,7 +61,6 @@ Var StatusLabel
     ${EndIf}
   ${EndIf}
 
-  # 4. Fallback check: check if $INSTDIR already has executable
   ${If} $AlreadyInstalled == "0"
     ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
       StrCpy $AlreadyInstalled "1"
@@ -77,7 +68,6 @@ Var StatusLabel
     ${EndIf}
   ${EndIf}
 
-  # Set default action
   ${If} $AlreadyInstalled == "1"
     ${If} $ExistingVersion == ""
       StrCpy $ExistingVersion "Lama"
@@ -85,16 +75,14 @@ Var StatusLabel
     StrCpy $InstallAction "update"
   ${EndIf}
 
-  # Check if installer was launched with --updated (e.g. from background auto-updater)
+  # Honor --updated when launched from the background auto-updater.
   ${StdUtils.TestParameter} $R9 "updated"
   ${If} $R9 == "true"
     StrCpy $InstallAction "update"
   ${EndIf}
 !macroend
 
-# -----------------------------------------------------------------------------
-# Page: Existing Installation Action Selection (Update / Reinstall / Uninstall)
-# -----------------------------------------------------------------------------
+# Existing installation action page (Update / Reinstall / Uninstall).
 Function ExistingInstallPageCreate
   ${If} $AlreadyInstalled != "1"
     Abort # Skip this page entirely for fresh installations
@@ -108,11 +96,9 @@ Function ExistingInstallPageCreate
     Abort
   ${EndIf}
 
-  # Status / Info Label
   ${NSD_CreateLabel} 0 0 100% 28u "SA:MP World (versi $ExistingVersion) terdeteksi di:$\r$\n$ExistingInstallDir$\r$\n$\r$\nSilakan pilih tindakan yang ingin Anda lakukan:"
   Pop $StatusLabel
 
-  # Option 1: Update (Recommended)
   ${NSD_CreateRadioButton} 10u 34u 95% 12u "Perbarui / Update ke versi terbaru (v${VERSION}) [Rekomendasi]"
   Pop $RadioUpdate
   ${NSD_SetState} $RadioUpdate ${BST_CHECKED}
@@ -120,14 +106,12 @@ Function ExistingInstallPageCreate
   ${NSD_CreateLabel} 22u 48u 90% 16u "Memperbarui file launcher ke versi terbaru. Folder GTA San Andreas dan data akun Anda tetap aman."
   Pop $0
 
-  # Option 2: Reinstall
   ${NSD_CreateRadioButton} 10u 68u 95% 12u "Pasang Ulang / Reinstall Bersih"
   Pop $RadioReinstall
 
   ${NSD_CreateLabel} 22u 82u 90% 16u "Memasang ulang seluruh komponen dari awal. Anda dapat memilih kembali folder instalasi dan konfigurasi GTA San Andreas."
   Pop $0
 
-  # Option 3: Uninstall
   ${NSD_CreateRadioButton} 10u 102u 95% 12u "Copot Pemasangan / Uninstall"
   Pop $RadioUninstall
 
@@ -138,7 +122,6 @@ Function ExistingInstallPageCreate
 FunctionEnd
 
 Function ExistingInstallPageLeave
-  # Check if Uninstall is selected
   ${NSD_GetState} $RadioUninstall $0
   ${If} $0 == ${BST_CHECKED}
     MessageBox MB_ICONQUESTION|MB_YESNO "Apakah Anda yakin ingin menghapus (uninstall) SA:MP World dari komputer ini?" IDYES do_uninstall IDNO cancel_uninstall
@@ -147,7 +130,6 @@ Function ExistingInstallPageLeave
       Abort
 
     do_uninstall:
-      # Find uninstaller
       ReadRegStr $1 HKLM "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
       ${If} $1 == ""
         ReadRegStr $1 HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
@@ -167,7 +149,6 @@ Function ExistingInstallPageLeave
       ${EndIf}
   ${EndIf}
 
-  # Check if Reinstall is selected
   ${NSD_GetState} $RadioReinstall $0
   ${If} $0 == ${BST_CHECKED}
     StrCpy $InstallAction "reinstall"
@@ -177,9 +158,7 @@ Function ExistingInstallPageLeave
   ${EndIf}
 FunctionEnd
 
-# -----------------------------------------------------------------------------
-# Page: GTA San Andreas Directory Configuration
-# -----------------------------------------------------------------------------
+# GTA San Andreas directory configuration page.
 Function GtaSaDirPageCreate
   ${If} $InstallAction == "update"
     Abort # Skip GTA SA folder configuration during update (preserved in launcher config)
@@ -196,9 +175,7 @@ Function GtaSaDirPageCreate
   ${NSD_CreateLabel} 0 0 100% 24u "Pilih folder instalasi GTA San Andreas (folder yang berisi gta_sa.exe). Ini bisa diubah lagi nanti lewat menu Setting di dalam launcher."
   Pop $0
 
-  # Auto-detect existing GTA SA path if not yet selected
   ${If} $GtaSaDirValue == ""
-    # Check pending-gtasa-path.txt in APPDATA
     ${If} ${FileExists} "$APPDATA\SAMP World\pending-gtasa-path.txt"
       FileOpen $0 "$APPDATA\SAMP World\pending-gtasa-path.txt" r
       FileRead $0 $1
@@ -208,7 +185,6 @@ Function GtaSaDirPageCreate
       ${EndIf}
     ${EndIf}
 
-    # Check common Rockstar games folders
     ${If} $GtaSaDirValue == ""
       ${If} ${FileExists} "C:\Program Files (x86)\Rockstar Games\GTA San Andreas\gta_sa.exe"
         StrCpy $GtaSaDirValue "C:\Program Files (x86)\Rockstar Games\GTA San Andreas"
@@ -267,18 +243,12 @@ Function GtaSaDirPageLeave
     Return
 FunctionEnd
 
-# -----------------------------------------------------------------------------
-# Custom Welcome Page Macro
-# -----------------------------------------------------------------------------
 !macro customWelcomePage
   !insertMacro MUI_PAGE_WELCOME
   Page custom ExistingInstallPageCreate ExistingInstallPageLeave
   Page custom GtaSaDirPageCreate GtaSaDirPageLeave
 !macroend
 
-# -----------------------------------------------------------------------------
-# Helper: Find application executable once
-# -----------------------------------------------------------------------------
 !macro FindAppExeOnce
   ${If} $FoundAppExeName == ""
     FindFirst $9 $FoundAppExeName "$INSTDIR\*.exe"
@@ -286,15 +256,11 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-# -----------------------------------------------------------------------------
-# Post-Install Section
-# -----------------------------------------------------------------------------
 !macro customInstall
   !insertmacro FindAppExeOnce
 
   ${If} $GtaSaDirValue != ""
-    # Beri hak tulis folder GTA ke grup Users (installer sudah berjalan sebagai admin),
-    # supaya launcher tidak perlu meminta izin lagi saat Connect.
+    # Grant Modify access to Users so the launcher does not prompt for UAC on connect.
     StrCpy $1 $GtaSaDirValue "" -1
     ${If} $1 != "\"
     ${AndIf} ${FileExists} "$GtaSaDirValue\gta_sa.exe"
@@ -303,8 +269,7 @@ FunctionEnd
       Pop $0
     ${EndIf}
 
-    # Mode perMachine membuat $APPDATA menunjuk ke ProgramData,
-    # sedangkan launcher membaca dari AppData milik pengguna.
+    # perMachine maps $APPDATA to ProgramData, while the launcher reads the user's AppData.
     SetShellVarContext current
     CreateDirectory "$APPDATA\SAMP World"
 
@@ -321,7 +286,6 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
 
-  # Create or refresh Desktop shortcut
   ${If} $DesktopShortcutChoice == ${BST_CHECKED}
   ${OrIf} $InstallAction == "update"
     ${If} $FoundAppExeName != ""

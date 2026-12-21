@@ -35,7 +35,6 @@
     "files": [
       "main.js",
       "preload.js",
-      "splash.js",
       "renderer/**/*",
       "assets/**/*",
       "package.json"

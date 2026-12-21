@@ -22,7 +22,7 @@ body {
   justify-content: center;
 }
 
-/* Startup Loading Screen */
+/* Startup loading screen */
 .app-loading-screen {
   position: fixed;
   inset: 0;
@@ -77,10 +77,13 @@ body {
 }
 
 @keyframes haloPulse {
-  0%, 100% {
+
+  0%,
+  100% {
     transform: scale(0.9);
     opacity: 0.5;
   }
+
   50% {
     transform: scale(1.15);
     opacity: 0.9;
@@ -301,7 +304,7 @@ body {
   color: #565b66;
 }
 
-/* ===== Sidebar server ===== */
+/* Server sidebar */
 .server-sidebar {
   width: 0;
   flex-shrink: 0;
@@ -678,7 +681,7 @@ body {
   padding: 0 24px 20px;
 }
 
-/* ===== Mods panel ===== */
+/* Mods panel */
 .mods-panel {
   display: none;
   flex: 1;
@@ -986,7 +989,7 @@ button.mod-card__btn {
   visibility: visible;
 }
 
-/* Custom scrollbar globally so Windows native white scrollbars NEVER appear */
+/* Custom scrollbars to hide native Windows scrollbars. */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -1677,7 +1680,7 @@ body.theme-light .mod-card__btn--installed {
   border: 1px solid rgba(23, 138, 76, 0.35);
 }
 
-/* ===== Chatlog Panel ===== */
+/* Chatlog panel */
 .chatlog-panel {
   display: none;
   flex: 1;
@@ -1801,7 +1804,7 @@ body.theme-light .mod-card__btn--installed {
   color: #7c8290;
 }
 
-/* Light Theme support for Chatlog */
+/* Light theme for chatlog */
 body.theme-light .chatlog-title {
   color: #14161b;
 }
@@ -1825,7 +1828,7 @@ body.theme-light .chatlog-status-info {
   color: #8b90a0;
 }
 
-/* ===== Repair Section (inside Settings Modal - Privacy Friendly) ===== */
+/* Repair section inside settings modal */
 .repair-section {
   margin-top: 18px;
   padding-top: 16px;
@@ -1954,8 +1957,9 @@ body.theme-light .btn-repair:hover {
   background-color: #f2f3f7;
   border-color: #3d985e;
   color: #3d985e;
-}
-/* Logo & banner server (open.mp) */
+}
+
+/* Server logo and banner (open.mp) */
 .server-avatar {
   display: inline-flex;
   align-items: center;
@@ -1971,21 +1975,25 @@ body.theme-light .btn-repair:hover {
   font-size: 12px;
   font-weight: 700;
 }
+
 .server-logo {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
+
 .server-logo--large {
   width: 38px;
   height: 38px;
   flex-shrink: 0;
   border-radius: 10px;
 }
+
 .sidebar-header__text {
   flex: 1;
   min-width: 0;
 }
+
 .server-banner {
   display: block;
   width: 100%;
@@ -1995,12 +2003,13 @@ body.theme-light .btn-repair:hover {
   border-radius: 10px;
   margin-bottom: 12px;
 }
+
 .server-banner[hidden],
 .server-logo[hidden] {
   display: none;
 }
 
-.sidebar-inner .server-banner:not([hidden]) ~ .sidebar-section--grow {
+.sidebar-inner .server-banner:not([hidden])~.sidebar-section--grow {
   min-height: 80px;
 }
 
@@ -2015,19 +2024,23 @@ body.theme-light .btn-repair:hover {
   }
 }
 
-/* Saat banner tampil, rapatkan sidebar agar tombol bawah tidak terpotong */
-.sidebar-inner .server-banner:not([hidden]) ~ .sidebar-section .sidebar-info-grid {
+/* Tighten sidebar spacing when a banner is visible so footer buttons stay in view. */
+.sidebar-inner .server-banner:not([hidden])~.sidebar-section .sidebar-info-grid {
   height: 92px;
 }
-.sidebar-inner .server-banner:not([hidden]) ~ .sidebar-section--grow {
+
+.sidebar-inner .server-banner:not([hidden])~.sidebar-section--grow {
   min-height: 62px;
 }
-.sidebar-inner .server-banner:not([hidden]) ~ .sidebar-section .sidebar-website-btn {
+
+.sidebar-inner .server-banner:not([hidden])~.sidebar-section .sidebar-website-btn {
   margin-top: 8px;
 }
+
 .sidebar-inner {
   overflow-y: auto;
 }
+
 .sidebar-footer {
   position: sticky;
   bottom: 0;
