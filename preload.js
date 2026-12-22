@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld("sampLauncher", {
     ipcRenderer.invoke("save-settings", { gtaSaDirectory }),
   selectDirectory: () => ipcRenderer.invoke("select-directory"),
   saveTheme: (theme) => ipcRenderer.invoke("save-theme", { theme }),
+  saveLanguage: (language) => ipcRenderer.invoke("save-language", { language }),
   openDiscordServer: () => ipcRenderer.invoke("open-discord-server"),
   checkCleoInstalled: () => ipcRenderer.invoke("check-cleo-installed"),
   downloadCleo: () => ipcRenderer.invoke("download-cleo"),

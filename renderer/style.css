@@ -1059,6 +1059,137 @@ button.mod-card__btn {
   font-size: 12px;
 }
 
+.settings-modal-header {
+  margin-bottom: 16px;
+}
+
+.settings-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.settings-tab-btn {
+  flex: 1;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #8f96a3;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.settings-tab-btn:hover {
+  color: #e4e8f0;
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.settings-tab-btn.active {
+  background-color: rgba(61, 152, 94, 0.18);
+  color: #63c785;
+}
+
+.settings-tab-panel {
+  display: none;
+  min-height: 92px;
+}
+
+.settings-tab-panel.active {
+  display: block;
+}
+
+.settings-tab-panel .repair-section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.language-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.language-option-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #282d38;
+  background-color: #151921;
+  color: #e4e8f0;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.language-option-btn:hover {
+  border-color: #3a4252;
+  background-color: #191e28;
+}
+
+.language-option-btn.active {
+  border-color: #3d985e;
+  background-color: rgba(61, 152, 94, 0.12);
+}
+
+.language-option-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.language-option-sub {
+  font-size: 11px;
+  color: #8f96a3;
+}
+
+body.theme-light .settings-tabs {
+  background-color: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+body.theme-light .settings-tab-btn {
+  color: #5b6472;
+}
+
+body.theme-light .settings-tab-btn:hover {
+  color: #111827;
+  background-color: rgba(15, 23, 42, 0.05);
+}
+
+body.theme-light .settings-tab-btn.active {
+  background-color: rgba(61, 152, 94, 0.15);
+  color: #216e3d;
+}
+
+body.theme-light .language-option-btn {
+  background-color: #f4f6fa;
+  border-color: #d6dce6;
+  color: #111827;
+}
+
+body.theme-light .language-option-btn:hover {
+  border-color: #b4bece;
+}
+
+body.theme-light .language-option-btn.active {
+  border-color: #2f854d;
+  background-color: rgba(61, 152, 94, 0.1);
+}
+
+body.theme-light .language-option-sub {
+  color: #5b6472;
+}
+
 .modal-actions--settings {
   margin-top: 22px;
   justify-content: flex-end;

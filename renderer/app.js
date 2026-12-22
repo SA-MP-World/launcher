@@ -31,6 +31,9 @@
   const repairBtn = document.getElementById("repair-btn");
   const repairStatusText = document.getElementById("repair-status-text");
   const repairFileList = document.getElementById("repair-file-list");
+  const settingsTabBtns = document.querySelectorAll(".settings-tab-btn");
+  const settingsTabPanels = document.querySelectorAll(".settings-tab-panel");
+  const langOptionBtns = document.querySelectorAll(".language-option-btn");
   const repairModalOverlay = document.getElementById("repair-modal-overlay");
   const repairModalFileList = document.getElementById("repair-modal-file-list");
   const repairModalProgressWrap = document.getElementById("repair-modal-progress-wrap");
@@ -1254,14 +1257,223 @@
     repairModalConfirmBtn.addEventListener("click", handleConfirmRepairModal);
   }
 
+  let currentLanguage = "id";
+
+  const I18N = {
+    id: {
+      topSubtitle: "Klik salah satu server untuk connect",
+      tabFavorite: "Favorite",
+      tabRecommended: "Rekomendasi",
+      tabMods: "Mods",
+      tabChatlog: "Chatlog",
+      tabsHint: "Klik 1x untuk lihat detail · Klik 2x untuk connect",
+      thName: "Nama Server",
+      thVersion: "Version",
+      thGamemode: "Gamemode",
+      thPlayers: "Players",
+      thPing: "Ping",
+      thLock: "Lock",
+      emptyState: "Belum ada server ditambahkan.\nKlik ikon \"+\" di pojok kanan atas untuk menambahkan server.",
+      settingsTitle: "Pengaturan Launcher",
+      settingsSubtitle: "Kelola folder game, bahasa, dan pemeliharaan launcher",
+      settingsTabGeneral: "Umum",
+      settingsTabLanguage: "Bahasa",
+      settingsTabMaintenance: "Pemeliharaan",
+      settingsDirLabel: "Folder GTA San Andreas",
+      settingsDirPlaceholder: "Pilih folder yang berisi gta_sa.exe",
+      settingsLangLabel: "Pilih Bahasa",
+      repairTitle: "Integritas Komponen",
+      repairReady: "Semua komponen launcher siap",
+      repairBtn: "Periksa & Perbaiki",
+      settingsCancel: "Batal",
+      settingsSave: "Simpan",
+      settingsSaving: "Menyimpan...",
+      settingsSaved: "Directory GTA SA berhasil disimpan",
+      settingsDirMissing: "Directory GTA SA belum dipilih",
+      langChanged: "Bahasa diubah ke Bahasa Indonesia",
+      themeToLight: "Ganti ke Mode Terang",
+      themeToDark: "Ganti ke Mode Gelap",
+      addServerTitle: "Tambah Server",
+      addServerSubtitle: "Masukkan IP dan Port server SA-MP",
+      addServerCancel: "Cancel",
+      addServerConfirm: "Add",
+      connectTitle: "Connect Server",
+      connectCancel: "Cancel",
+      connectBtn: "Connect",
+      passwordTitle: "Password Server",
+      passwordCancel: "Cancel",
+      passwordConnect: "Connect",
+      updateTitle: "Update Tersedia",
+      updateLater: "Nanti",
+      updateDownload: "Download"
+    },
+    en: {
+      topSubtitle: "Click a server to connect",
+      tabFavorite: "Favorites",
+      tabRecommended: "Recommended",
+      tabMods: "Mods",
+      tabChatlog: "Chatlog",
+      tabsHint: "Single-click for details · Double-click to connect",
+      thName: "Server Name",
+      thVersion: "Version",
+      thGamemode: "Gamemode",
+      thPlayers: "Players",
+      thPing: "Ping",
+      thLock: "Lock",
+      emptyState: "No servers added yet.\nClick the \"+\" icon in the top-right corner to add a server.",
+      settingsTitle: "Launcher Settings",
+      settingsSubtitle: "Manage game folder, language, and launcher maintenance",
+      settingsTabGeneral: "General",
+      settingsTabLanguage: "Language",
+      settingsTabMaintenance: "Maintenance",
+      settingsDirLabel: "GTA San Andreas Folder",
+      settingsDirPlaceholder: "Select the folder containing gta_sa.exe",
+      settingsLangLabel: "Choose Language",
+      repairTitle: "Component Integrity",
+      repairReady: "All launcher components are ready",
+      repairBtn: "Check & Repair",
+      settingsCancel: "Cancel",
+      settingsSave: "Save",
+      settingsSaving: "Saving...",
+      settingsSaved: "GTA SA directory saved",
+      settingsDirMissing: "GTA SA directory is not selected",
+      langChanged: "Language changed to English",
+      themeToLight: "Switch to Light Mode",
+      themeToDark: "Switch to Dark Mode",
+      addServerTitle: "Add Server",
+      addServerSubtitle: "Enter the SA-MP server IP and Port",
+      addServerCancel: "Cancel",
+      addServerConfirm: "Add",
+      connectTitle: "Connect Server",
+      connectCancel: "Cancel",
+      connectBtn: "Connect",
+      passwordTitle: "Server Password",
+      passwordCancel: "Cancel",
+      passwordConnect: "Connect",
+      updateTitle: "Update Available",
+      updateLater: "Later",
+      updateDownload: "Download"
+    }
+  };
+
+  function t(key) {
+    const dict = I18N[currentLanguage] || I18N.id;
+    return dict[key] || I18N.id[key] || key;
+  }
+
+  function switchSettingsTab(tabName) {
+    settingsTabBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-settings-tab") === tabName);
+    });
+    settingsTabPanels.forEach((panel) => {
+      panel.classList.toggle("active", panel.getAttribute("data-settings-panel") === tabName);
+    });
+  }
+
+  function setText(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  }
+
+  function applyLanguage(lang) {
+    currentLanguage = lang === "en" ? "en" : "id";
+    document.documentElement.lang = currentLanguage;
+
+    const topSubtitle = document.querySelector(".top-left-info__subtitle");
+    if (topSubtitle) topSubtitle.textContent = t("topSubtitle");
+
+    const tabMap = {
+      favorite: "tabFavorite",
+      recommended: "tabRecommended",
+      mods: "tabMods",
+      chatlog: "tabChatlog"
+    };
+    document.querySelectorAll(".servers-tab-btn").forEach((btn) => {
+      const key = tabMap[btn.getAttribute("data-tab")];
+      if (key) btn.textContent = t(key);
+    });
+    setText("servers-tabs-hint", t("tabsHint"));
+
+    const thMap = {
+      name: "thName",
+      version: "thVersion",
+      gamemode: "thGamemode",
+      players: "thPlayers",
+      ping: "thPing",
+      locked: "thLock"
+    };
+    sortableHeaders.forEach((th) => {
+      const key = thMap[th.getAttribute("data-sort-key")];
+      const arrow = th.querySelector(".sort-arrow");
+      if (key && arrow) {
+        th.firstChild.textContent = t(key);
+      }
+    });
+
+    setText("settings-modal-title", t("settingsTitle"));
+    setText("settings-modal-subtitle", t("settingsSubtitle"));
+    setText("settings-tab-general", t("settingsTabGeneral"));
+    setText("settings-tab-language", t("settingsTabLanguage"));
+    setText("settings-tab-maintenance", t("settingsTabMaintenance"));
+    setText("settings-dir-label", t("settingsDirLabel"));
+    directoryInput.placeholder = t("settingsDirPlaceholder");
+    setText("settings-lang-label", t("settingsLangLabel"));
+    setText("repair-title-text", t("repairTitle"));
+    repairBtn.textContent = t("repairBtn");
+    settingsCancelBtn.textContent = t("settingsCancel");
+    if (!settingsSaveBtn.disabled) settingsSaveBtn.textContent = t("settingsSave");
+
+    langOptionBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-lang") === currentLanguage);
+    });
+
+    if (themeToggleBtn) {
+      themeToggleBtn.title = document.body.classList.contains("theme-light") ? t("themeToDark") : t("themeToLight");
+    }
+
+    const addModalTitle = document.querySelector("#add-server-modal-overlay .modal-title");
+    const addModalSub = document.querySelector("#add-server-modal-overlay .modal-subtitle");
+    if (addModalTitle) addModalTitle.textContent = t("addServerTitle");
+    if (addModalSub) addModalSub.textContent = t("addServerSubtitle");
+    addServerCancelBtn.textContent = t("addServerCancel");
+    addServerConfirmBtn.textContent = t("addServerConfirm");
+
+    const connModalTitle = document.querySelector("#modal-overlay .modal-title");
+    if (connModalTitle) connModalTitle.textContent = t("connectTitle");
+    cancelBtn.textContent = t("connectCancel");
+    connectBtn.textContent = t("connectBtn");
+
+    const pwdModalTitle = document.querySelector("#password-modal-overlay .modal-title");
+    if (pwdModalTitle) pwdModalTitle.textContent = t("passwordTitle");
+    passwordCancelBtn.textContent = t("passwordCancel");
+    passwordConnectBtn.textContent = t("passwordConnect");
+
+    const updModalTitle = document.querySelector("#update-modal-overlay .modal-title");
+    if (updModalTitle) updModalTitle.textContent = t("updateTitle");
+    setText("update-modal-later-btn", t("updateLater"));
+    setText("update-modal-download-btn", t("updateDownload"));
+  }
+
+  async function selectLanguage(lang) {
+    const normalized = lang === "en" ? "en" : "id";
+    applyLanguage(normalized);
+    showToast(t("langChanged"), "success");
+    try {
+      await window.sampLauncher.saveLanguage(normalized);
+    } catch (err) {
+    }
+  }
+
   async function openSettingsModal() {
     clearSettingsError();
+    switchSettingsTab("general");
     settingsModalOverlay.classList.add("active");
     checkRepairStatus(true);
 
     try {
       const settings = await window.sampLauncher.getSettings();
       directoryInput.value = settings && settings.gtaSaDirectory ? settings.gtaSaDirectory : "";
+      applyLanguage(settings && settings.language === "en" ? "en" : "id");
     } catch (err) {
       showSettingsError("Gagal memuat pengaturan: " + err.message);
     }
@@ -1288,19 +1500,20 @@
     const gtaSaDirectory = directoryInput.value.trim();
 
     if (!gtaSaDirectory) {
-      showSettingsError("Directory GTA SA belum dipilih");
+      showSettingsError(t("settingsDirMissing"));
+      switchSettingsTab("general");
       return;
     }
 
     clearSettingsError();
     settingsSaveBtn.disabled = true;
-    settingsSaveBtn.textContent = "Menyimpan...";
+    settingsSaveBtn.textContent = t("settingsSaving");
 
     try {
       const result = await window.sampLauncher.saveSettings(gtaSaDirectory);
 
       if (result && result.success) {
-        showToast(result.message || "Directory GTA SA berhasil disimpan", "success");
+        showToast(result.message || t("settingsSaved"), "success");
         closeSettingsModal();
       } else {
         showSettingsError(result && result.message ? result.message : "Gagal menyimpan pengaturan");
@@ -1309,7 +1522,7 @@
       showSettingsError("Terjadi kesalahan: " + err.message);
     } finally {
       settingsSaveBtn.disabled = false;
-      settingsSaveBtn.textContent = "Save";
+      settingsSaveBtn.textContent = t("settingsSave");
     }
   }
 
@@ -1344,11 +1557,11 @@
     if (theme === "light") {
       document.body.classList.add("theme-light");
       themeToggleIcon.innerHTML = SUN_ICON_PATH;
-      themeToggleBtn.title = "Ganti ke Mode Gelap";
+      themeToggleBtn.title = t("themeToDark");
     } else {
       document.body.classList.remove("theme-light");
       themeToggleIcon.innerHTML = MOON_ICON_PATH;
-      themeToggleBtn.title = "Ganti ke Mode Terang";
+      themeToggleBtn.title = t("themeToLight");
     }
     renderArtwork();
     drawSidebarPingChart();
@@ -1366,8 +1579,10 @@
   async function initTheme() {
     try {
       const settings = await window.sampLauncher.getSettings();
+      applyLanguage(settings && settings.language === "en" ? "en" : "id");
       applyTheme(settings && settings.theme === "light" ? "light" : "dark");
     } catch (err) {
+      applyLanguage("id");
       applyTheme("dark");
     }
   }
@@ -1660,6 +1875,16 @@
   });
 
   themeToggleBtn.addEventListener("click", toggleTheme);
+  settingsTabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchSettingsTab(btn.getAttribute("data-settings-tab"));
+    });
+  });
+  langOptionBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectLanguage(btn.getAttribute("data-lang"));
+    });
+  });
 
   function updateSortArrows() {
     sortableHeaders.forEach((th) => {

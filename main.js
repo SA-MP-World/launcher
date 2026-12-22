@@ -461,8 +461,10 @@ async function fetchServerStatus(host, port) {
 const DISCORD_CLIENT_ID = "1522511223940186253";
 const DISCORD_SERVER_URL = "https://discord.gg/b5wrXeehTm";
 const DISCORD_DOWNLOAD_URL = "https://github.com/SA-MP-World/launcher/releases";
+const DISCORD_WEBSITE_URL = "https://saworld.vercel.app/";
 // Small presence icon; shown only when the server provides an open.mp large logo.
 const DISCORD_LOGO_SMALL = "https://i.imgur.com/MgfTZiJ.png";
+const DISCORD_LOGO_LARGE_FALLBACK = "https://i.imgur.com/htxrL36.png";
 const DISCORD_ID_PATTERN = /^\d{15,25}$/;
 
 const UPDATE_CHECK_REPO_OWNER = "SA-MP-World";
@@ -671,6 +673,9 @@ function getServerLogoForPresence(host, port) {
 }
 
 function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPlayers) {
+  if (!activeSession) {
+    return;
+  }
   lastActivityArgs = [host, port, serverName, onlinePlayers, maxPlayers];
   if (!discordReady || !discordClient || !discordClient.user) {
     if (!discordGateWarned) {
@@ -698,9 +703,9 @@ function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPla
     instance: false
   };
 
-  // Discord only renders smallImageKey alongside largeImageKey, so omit both without an open.mp logo.
   const serverLogo = getServerLogoForPresence(host, port);
   const smallLogo = (DISCORD_LOGO_SMALL || "").trim();
+  const fallbackLarge = (DISCORD_LOGO_LARGE_FALLBACK || "").trim();
   if (serverLogo) {
     activityPayload.largeImageKey = serverLogo;
     activityPayload.largeImageText = safeServerName.length >= 2 ? safeServerName.slice(0, 128) : "Server";
@@ -708,17 +713,24 @@ function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPla
       activityPayload.smallImageKey = smallLogo;
       activityPayload.smallImageText = ("SA:MP World - " + safeOnline + "/" + safeMax + " Players").slice(0, 128);
     }
+  } else if (serverLogo === "" && fallbackLarge.indexOf("https://") === 0) {
+    activityPayload.largeImageKey = fallbackLarge;
+    activityPayload.largeImageText = safeServerName.length >= 2 ? safeServerName.slice(0, 128) : "SA:MP World";
+    if (smallLogo.indexOf("https://") === 0) {
+      activityPayload.smallImageKey = smallLogo;
+      activityPayload.smallImageText = ("SA:MP World - " + safeOnline + "/" + safeMax + " Players").slice(0, 128);
+    }
   }
 
   const buttons = [];
-  const trimmedServerUrl = (DISCORD_SERVER_URL || "").trim();
   const trimmedDownloadUrl = (DISCORD_DOWNLOAD_URL || "").trim();
+  const trimmedWebsiteUrl = (DISCORD_WEBSITE_URL || "").trim();
 
-  if (trimmedServerUrl.indexOf("https://") === 0) {
-    buttons.push({ label: "Join Server", url: trimmedServerUrl });
-  }
   if (trimmedDownloadUrl.indexOf("https://") === 0) {
-    buttons.push({ label: "Download Launcher", url: trimmedDownloadUrl });
+    buttons.push({ label: "Download SA:MP World", url: trimmedDownloadUrl });
+  }
+  if (trimmedWebsiteUrl.indexOf("https://") === 0) {
+    buttons.push({ label: "Explore Website", url: trimmedWebsiteUrl });
   }
   if (buttons.length > 0) {
     activityPayload.buttons = buttons;
@@ -741,6 +753,12 @@ function startDiscordActivityAutoRefresh() {
   startCpuTempPolling();
 
   activityRefreshTimer = setInterval(async () => {
+    if (!activeSession) {
+      clearInterval(activityRefreshTimer);
+      activityRefreshTimer = null;
+      return;
+    }
+
     // Can be toggled from the in-game pause menu.
     if (!readConfig().discordRpcEnabled) {
       if (!discordClearedByToggle && discordReady && discordClient && discordClient.user) {
@@ -752,12 +770,6 @@ function startDiscordActivityAutoRefresh() {
       discordClearedByToggle = false;
       writeLog("INFO", "Discord Rich Presence diaktifkan lagi dari game: " + (lastActivityArgs ? "status dikirim ulang." : "belum ada data status untuk dikirim."));
       if (lastActivityArgs) setDiscordPlayingActivity(...lastActivityArgs);
-    }
-
-    if (!activeSession) {
-      clearInterval(activityRefreshTimer);
-      activityRefreshTimer = null;
-      return;
     }
 
     const session = activeSession; // Snapshot in case the session clears while awaiting network I/O.
@@ -866,6 +878,7 @@ let browserActionTimer = null;
 let browserRefreshInFlight = false;
 let switchInProgress = false;
 let gtaMonitorTimer = null;
+let gtaMonitorStartTimer = null;
 let browserSession = null;
 
 function sanitizeTsv(value) {
@@ -1028,6 +1041,10 @@ async function handleBrowserAction(raw) {
   switchInProgress = true;
   writeLog("INFO", "Browser F9 meminta " + action + " ke " + host + ":" + port);
   try {
+    if (gtaMonitorStartTimer) {
+      clearTimeout(gtaMonitorStartTimer);
+      gtaMonitorStartTimer = null;
+    }
     if (gtaMonitorTimer) {
       clearInterval(gtaMonitorTimer);
       gtaMonitorTimer = null;
@@ -1118,6 +1135,7 @@ function clearDiscordActivity() {
   playerMissCount = 0;
   activityAnnounced = false;
   lastActivityArgs = null;
+  artworkRefreshKey = "";
   discordClearedByToggle = false;
   activityStartTimestamp = null;
   activeSession = null;
@@ -1132,7 +1150,7 @@ function clearDiscordActivity() {
     return;
   }
 
-  discordClient.user.clearActivity().catch((err) => {
+  discordClient.user.clearActivity(process.pid).catch((err) => {
     writeLog("ERROR", "Gagal menghapus Discord activity: " + err.message);
   });
 }
@@ -1141,6 +1159,7 @@ const GTA_PROCESS_NAME = "gta_sa.exe";
 const GTA_MONITOR_GRACE_PERIOD_MS = 3000;
 const GTA_MONITOR_POLL_INTERVAL_MS = 2000;
 const GTA_MONITOR_MISS_LIMIT = 3; // Consecutive misses before treating the game as closed.
+const GTA_MONITOR_STARTUP_TIMEOUT_MS = 30000;
 
 function isGtaProcessRunning(callback) {
   if (process.platform !== "win32") {
@@ -1160,19 +1179,42 @@ function isGtaProcessRunning(callback) {
 }
 
 function monitorGtaProcessForDiscord() {
+  if (gtaMonitorStartTimer) {
+    clearTimeout(gtaMonitorStartTimer);
+    gtaMonitorStartTimer = null;
+  }
   if (gtaMonitorTimer) {
     clearInterval(gtaMonitorTimer);
     gtaMonitorTimer = null;
   }
-  setTimeout(() => {
+  const monitorStartedAt = Date.now();
+  gtaMonitorStartTimer = setTimeout(() => {
+    gtaMonitorStartTimer = null;
     let hasSeenGtaProcess = false;
     let missCount = 0;
+
+    const finishGameExit = (pollTimer) => {
+      clearInterval(pollTimer);
+      if (gtaMonitorTimer === pollTimer) gtaMonitorTimer = null;
+      browserSession = null;
+      stopBrowserSync();
+      clearDiscordActivity();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) {
+          mainWindow.restore();
+        }
+        mainWindow.show();
+        mainWindow.focus();
+        setTimeout(enforceWindowResolution, 300);
+        setTimeout(enforceWindowResolution, 1000);
+      }
+    };
 
     const pollTimer = setInterval(() => {
       if (switchInProgress) {
         return;
       }
-      if (!activeSession) {
+      if (!activeSession && !browserSession) {
         clearInterval(pollTimer);
         if (gtaMonitorTimer === pollTimer) gtaMonitorTimer = null;
         return;
@@ -1190,23 +1232,15 @@ function monitorGtaProcessForDiscord() {
 
         if (hasSeenGtaProcess) {
           missCount++;
-          if (missCount < GTA_MONITOR_MISS_LIMIT) {
-            return;
+          if (missCount >= GTA_MONITOR_MISS_LIMIT) {
+            finishGameExit(pollTimer);
           }
-          clearInterval(pollTimer);
-          if (gtaMonitorTimer === pollTimer) gtaMonitorTimer = null;
-          browserSession = null;
-          stopBrowserSync();
-          clearDiscordActivity();
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            if (mainWindow.isMinimized()) {
-              mainWindow.restore();
-            }
-            mainWindow.show();
-            mainWindow.focus();
-            setTimeout(enforceWindowResolution, 300);
-            setTimeout(enforceWindowResolution, 1000);
-          }
+          return;
+        }
+
+        // Stop waiting if gta_sa.exe never appeared (e.g. closed during startup).
+        if (Date.now() - monitorStartedAt >= GTA_MONITOR_STARTUP_TIMEOUT_MS) {
+          finishGameExit(pollTimer);
         }
       });
     }, GTA_MONITOR_POLL_INTERVAL_MS);
@@ -1231,6 +1265,7 @@ function readConfig() {
         lastUsername: typeof parsed.lastUsername === "string" ? parsed.lastUsername : "",
         serverUsernames: parsed.serverUsernames && typeof parsed.serverUsernames === "object" ? parsed.serverUsernames : {},
         theme: parsed.theme === "light" ? "light" : "dark",
+        language: parsed.language === "en" ? "en" : "id",
         deviceId: typeof parsed.deviceId === "string" ? parsed.deviceId : "",
         discordRpcEnabled: parsed.discordRpcEnabled !== false,
         customSplashEnabled: parsed.customSplashEnabled !== false
@@ -1239,7 +1274,7 @@ function readConfig() {
   } catch (err) {
     console.error("Gagal membaca config.json:", err.message);
   }
-  return { gtaSaDirectory: "", lastUsername: "", serverUsernames: {}, theme: "dark", deviceId: "", discordRpcEnabled: true, customSplashEnabled: true };
+  return { gtaSaDirectory: "", lastUsername: "", serverUsernames: {}, theme: "dark", language: "id", deviceId: "", discordRpcEnabled: true, customSplashEnabled: true };
 }
 
 function getOrCreateDeviceId() {
@@ -2276,6 +2311,12 @@ ipcMain.handle("save-theme", async (event, payload) => {
   const theme = payload && payload.theme === "light" ? "light" : "dark";
   writeConfig({ theme: theme });
   return { success: true, theme: theme };
+});
+
+ipcMain.handle("save-language", async (event, payload) => {
+  const language = payload && payload.language === "en" ? "en" : "id";
+  writeConfig({ language: language });
+  return { success: true, language: language };
 });
 
 ipcMain.handle("check-cleo-installed", async () => {
