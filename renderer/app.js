@@ -34,6 +34,13 @@
   const settingsTabBtns = document.querySelectorAll(".settings-tab-btn");
   const settingsTabPanels = document.querySelectorAll(".settings-tab-panel");
   const langOptionBtns = document.querySelectorAll(".language-option-btn");
+  const securityScanBtn = document.getElementById("security-scan-btn");
+  const securityStatusText = document.getElementById("security-status-text");
+  const securityProgressWrap = document.getElementById("security-progress-wrap");
+  const securityProgressFile = document.getElementById("security-progress-file");
+  const securityProgressPercent = document.getElementById("security-progress-percent");
+  const securityProgressFill = document.getElementById("security-progress-fill");
+  const securityResultsList = document.getElementById("security-results-list");
   const repairModalOverlay = document.getElementById("repair-modal-overlay");
   const repairModalFileList = document.getElementById("repair-modal-file-list");
   const repairModalProgressWrap = document.getElementById("repair-modal-progress-wrap");
@@ -1278,7 +1285,21 @@
       settingsSubtitle: "Kelola folder game, bahasa, dan pemeliharaan launcher",
       settingsTabGeneral: "Umum",
       settingsTabLanguage: "Bahasa",
+      settingsTabSecurity: "Keamanan",
       settingsTabMaintenance: "Pemeliharaan",
+      securityTitle: "Pemindai Keamanan GTA SA",
+      securityIdle: "Periksa keylogger & webhook mencurigakan di folder GTA SA",
+      securityScanBtn: "Scan Sekarang",
+      securityScanning: "Memindai...",
+      securityClean: "Aman — tidak ditemukan keylogger atau webhook mencurigakan.",
+      securityFound: "Ditemukan {count} file mencurigakan ({scanned} diperiksa).",
+      securityOpenLoc: "Lokasi",
+      securityQuarantine: "Karantina",
+      securityDelete: "Hapus",
+      securityQuarantined: "File dipindahkan ke karantina",
+      securityDeleted: "File mencurigakan berhasil dihapus",
+      securityConfirmDelete: "Hapus permanen file ini?",
+      securityNoDir: "Atur folder GTA SA terlebih dahulu",
       settingsDirLabel: "Folder GTA San Andreas",
       settingsDirPlaceholder: "Pilih folder yang berisi gta_sa.exe",
       settingsLangLabel: "Pilih Bahasa",
@@ -1325,7 +1346,21 @@
       settingsSubtitle: "Manage game folder, language, and launcher maintenance",
       settingsTabGeneral: "General",
       settingsTabLanguage: "Language",
+      settingsTabSecurity: "Security",
       settingsTabMaintenance: "Maintenance",
+      securityTitle: "GTA SA Security Scanner",
+      securityIdle: "Check for keyloggers & suspicious webhooks in your GTA SA folder",
+      securityScanBtn: "Scan Now",
+      securityScanning: "Scanning...",
+      securityClean: "Clean — no keyloggers or suspicious webhooks found.",
+      securityFound: "Found {count} suspicious file(s) ({scanned} scanned).",
+      securityOpenLoc: "Show Folder",
+      securityQuarantine: "Quarantine",
+      securityDelete: "Delete",
+      securityQuarantined: "File moved to quarantine",
+      securityDeleted: "Suspicious file deleted",
+      securityConfirmDelete: "Permanently delete this file?",
+      securityNoDir: "Please set your GTA SA folder first",
       settingsDirLabel: "GTA San Andreas Folder",
       settingsDirPlaceholder: "Select the folder containing gta_sa.exe",
       settingsLangLabel: "Choose Language",
@@ -1414,7 +1449,15 @@
     setText("settings-modal-subtitle", t("settingsSubtitle"));
     setText("settings-tab-general", t("settingsTabGeneral"));
     setText("settings-tab-language", t("settingsTabLanguage"));
+    setText("settings-tab-security", t("settingsTabSecurity"));
     setText("settings-tab-maintenance", t("settingsTabMaintenance"));
+    setText("security-title-text", t("securityTitle"));
+    if (securityScanBtn && !securityScanBtn.disabled) {
+      securityScanBtn.textContent = t("securityScanBtn");
+    }
+    if (securityStatusText && !lastSecurityFindings) {
+      securityStatusText.textContent = t("securityIdle");
+    }
     setText("settings-dir-label", t("settingsDirLabel"));
     directoryInput.placeholder = t("settingsDirPlaceholder");
     setText("settings-lang-label", t("settingsLangLabel"));
@@ -1873,6 +1916,174 @@
       closeUpdateModal();
     }
   });
+
+  let isSecurityScanning = false;
+  let lastSecurityFindings = null;
+  let lastSecurityScannedCount = 0;
+
+  function updateSecurityStatusSummary() {
+    if (!securityStatusText || !lastSecurityFindings) return;
+    if (lastSecurityFindings.length === 0) {
+      securityStatusText.textContent = t("securityClean");
+      securityStatusText.classList.remove("warning");
+    } else {
+      securityStatusText.textContent = t("securityFound")
+        .replace("{count}", String(lastSecurityFindings.length))
+        .replace("{scanned}", String(lastSecurityScannedCount));
+      securityStatusText.classList.add("warning");
+    }
+  }
+
+  function renderSecurityFindings(findings) {
+    if (!securityResultsList) return;
+    securityResultsList.innerHTML = "";
+    securityResultsList.style.display = "flex";
+
+    if (!findings || findings.length === 0) {
+      const cleanEl = document.createElement("div");
+      cleanEl.className = "security-clean-state";
+      cleanEl.textContent = t("securityClean");
+      securityResultsList.appendChild(cleanEl);
+      return;
+    }
+
+    findings.forEach((item) => {
+      const card = document.createElement("div");
+      card.className = "security-finding-item";
+
+      const header = document.createElement("div");
+      header.className = "security-finding-header";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "security-finding-name";
+      nameEl.textContent = item.fileName;
+      nameEl.title = item.relativePath;
+
+      const badge = document.createElement("span");
+      const sev = item.severity === "high" ? "high" : "medium";
+      badge.className = "security-badge security-badge--" + sev;
+      badge.textContent = sev;
+
+      header.appendChild(nameEl);
+      header.appendChild(badge);
+
+      const pathEl = document.createElement("div");
+      pathEl.className = "security-finding-path";
+      pathEl.textContent = item.relativePath;
+
+      const reasonsEl = document.createElement("div");
+      reasonsEl.className = "security-finding-reasons";
+      reasonsEl.textContent = Array.isArray(item.reasons) ? item.reasons.join(" · ") : "";
+
+      const actions = document.createElement("div");
+      actions.className = "security-finding-actions";
+
+      const locBtn = document.createElement("button");
+      locBtn.type = "button";
+      locBtn.className = "security-action-btn";
+      locBtn.textContent = t("securityOpenLoc");
+      locBtn.addEventListener("click", async () => {
+        await window.sampLauncher.openFileLocation(item.filePath);
+      });
+
+      const qBtn = document.createElement("button");
+      qBtn.type = "button";
+      qBtn.className = "security-action-btn";
+      qBtn.textContent = t("securityQuarantine");
+      qBtn.addEventListener("click", async () => {
+        qBtn.disabled = true;
+        const res = await window.sampLauncher.quarantineSecurityFile(item.filePath);
+        if (res && res.success) {
+          lastSecurityFindings = lastSecurityFindings.filter((f) => f.filePath !== item.filePath);
+          updateSecurityStatusSummary();
+          renderSecurityFindings(lastSecurityFindings);
+          showToast(t("securityQuarantined"), "success");
+        } else {
+          qBtn.disabled = false;
+          showToast((res && res.message) || "Failed", "error");
+        }
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "security-action-btn security-action-btn--danger";
+      delBtn.textContent = t("securityDelete");
+      delBtn.addEventListener("click", async () => {
+        if (!window.confirm(t("securityConfirmDelete") + "\n\n" + item.relativePath)) return;
+        delBtn.disabled = true;
+        const res = await window.sampLauncher.deleteSecurityFile(item.filePath);
+        if (res && res.success) {
+          lastSecurityFindings = lastSecurityFindings.filter((f) => f.filePath !== item.filePath);
+          updateSecurityStatusSummary();
+          renderSecurityFindings(lastSecurityFindings);
+          showToast(t("securityDeleted"), "success");
+        } else {
+          delBtn.disabled = false;
+          showToast((res && res.message) || "Failed", "error");
+        }
+      });
+
+      actions.appendChild(locBtn);
+      actions.appendChild(qBtn);
+      actions.appendChild(delBtn);
+
+      card.appendChild(header);
+      card.appendChild(pathEl);
+      card.appendChild(reasonsEl);
+      card.appendChild(actions);
+      securityResultsList.appendChild(card);
+    });
+  }
+
+  async function runSecurityScan() {
+    if (isSecurityScanning) return;
+    isSecurityScanning = true;
+    securityScanBtn.disabled = true;
+    securityScanBtn.textContent = t("securityScanning");
+    securityStatusText.textContent = t("securityScanning");
+    securityStatusText.classList.remove("warning");
+    securityProgressWrap.style.display = "block";
+    securityProgressFill.style.width = "0%";
+    securityProgressPercent.textContent = "0%";
+    securityProgressFile.textContent = "...";
+    securityResultsList.style.display = "none";
+
+    try {
+      const result = await window.sampLauncher.scanSecurity();
+      if (!result || !result.success) {
+        lastSecurityFindings = null;
+        securityStatusText.textContent = (result && result.message) || t("securityNoDir");
+        securityStatusText.classList.add("warning");
+        showToast((result && result.message) || t("securityNoDir"), "error");
+        return;
+      }
+      lastSecurityFindings = Array.isArray(result.findings) ? result.findings : [];
+      lastSecurityScannedCount = typeof result.scannedFiles === "number" ? result.scannedFiles : 0;
+      updateSecurityStatusSummary();
+      renderSecurityFindings(lastSecurityFindings);
+    } catch (err) {
+      securityStatusText.textContent = err.message;
+      securityStatusText.classList.add("warning");
+    } finally {
+      isSecurityScanning = false;
+      securityScanBtn.disabled = false;
+      securityScanBtn.textContent = t("securityScanBtn");
+      securityProgressWrap.style.display = "none";
+    }
+  }
+
+  if (securityScanBtn) {
+    securityScanBtn.addEventListener("click", runSecurityScan);
+  }
+  if (window.sampLauncher && typeof window.sampLauncher.onSecurityScanProgress === "function") {
+    window.sampLauncher.onSecurityScanProgress((data) => {
+      if (!isSecurityScanning || !data) return;
+      const pct = typeof data.percent === "number" ? data.percent : 0;
+      securityProgressFill.style.width = pct + "%";
+      securityProgressPercent.textContent = pct + "%";
+      if (data.file) securityProgressFile.textContent = data.file;
+    });
+  }
 
   themeToggleBtn.addEventListener("click", toggleTheme);
   settingsTabBtns.forEach((btn) => {

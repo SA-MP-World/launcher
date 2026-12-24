@@ -287,6 +287,7 @@ async function queryServerPlayersDetailed(host, port) {
       break;
     }
 
+    const id = body.readUInt8(offset);
     offset += 1;
 
     const nameLen = body.readUInt8(offset);
@@ -305,7 +306,7 @@ async function queryServerPlayersDetailed(host, port) {
     const ping = body.readInt32LE(offset);
     offset += 4;
 
-    players.push({ name: name, score: score, ping: ping });
+    players.push({ id: id, name: name, score: score, ping: ping });
   }
 
   return players;
@@ -463,7 +464,7 @@ const DISCORD_SERVER_URL = "https://discord.gg/b5wrXeehTm";
 const DISCORD_DOWNLOAD_URL = "https://github.com/SA-MP-World/launcher/releases";
 const DISCORD_WEBSITE_URL = "https://saworld.vercel.app/";
 // Small presence icon; shown only when the server provides an open.mp large logo.
-const DISCORD_LOGO_SMALL = "https://i.imgur.com/MgfTZiJ.png";
+const DISCORD_LOGO_SMALL = "https://i.imgur.com/ggQBjgg.png";
 const DISCORD_LOGO_LARGE_FALLBACK = "https://i.imgur.com/htxrL36.png";
 const DISCORD_ID_PATTERN = /^\d{15,25}$/;
 
@@ -588,6 +589,11 @@ let activeSession = null;
 let activityRefreshTimer = null;
 let hasSeenPlayerOnline = false;
 let sessionJoinedAt = null;
+let activePlayerId = null;
+let activeWeaponId = null;
+let activeZoneName = "";
+let weaponPollTimer = null;
+const WEAPON_ICON_BASE_URL = "https://hotmist.ddo.jp/id/weap_";
 
 function connectDiscordClient(clientId) {
   if (discordClient) {
@@ -695,10 +701,15 @@ function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPla
   const safeServerName = serverName || host + ":" + port;
   const safeOnline = typeof onlinePlayers === "number" && !isNaN(onlinePlayers) ? onlinePlayers : 0;
   const safeMax = typeof maxPlayers === "number" && !isNaN(maxPlayers) ? maxPlayers : 0;
+  const playerLabel = activeSession.playerName
+    ? (activePlayerId !== null
+      ? activeSession.playerName + " [" + activePlayerId + "]"
+      : activeSession.playerName)
+    : safeServerName;
 
   const activityPayload = {
-    details: safeServerName,
-    state: host + ":" + port,
+    details: playerLabel.slice(0, 128),
+    state: safeServerName.slice(0, 128),
     startTimestamp: activityStartTimestamp,
     instance: false
   };
@@ -706,16 +717,28 @@ function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPla
   const serverLogo = getServerLogoForPresence(host, port);
   const smallLogo = (DISCORD_LOGO_SMALL || "").trim();
   const fallbackLarge = (DISCORD_LOGO_LARGE_FALLBACK || "").trim();
-  if (serverLogo) {
+  const locationText = activeZoneName
+    ? ("Location: " + activeZoneName).slice(0, 128)
+    : "";
+
+  if (activeWeaponId !== null && activeWeaponId >= 0 && activeWeaponId <= 46) {
+    const paddedId = String(activeWeaponId).padStart(2, "0");
+    activityPayload.largeImageKey = WEAPON_ICON_BASE_URL + paddedId + ".png";
+    activityPayload.largeImageText = locationText || (activeWeaponId === 0 ? "Fist" : "Weapon ID " + activeWeaponId);
+    if (smallLogo.indexOf("https://") === 0) {
+      activityPayload.smallImageKey = smallLogo;
+      activityPayload.smallImageText = ("SA:MP World - " + safeOnline + "/" + safeMax + " Players").slice(0, 128);
+    }
+  } else if (serverLogo) {
     activityPayload.largeImageKey = serverLogo;
-    activityPayload.largeImageText = safeServerName.length >= 2 ? safeServerName.slice(0, 128) : "Server";
+    activityPayload.largeImageText = locationText || (safeServerName.length >= 2 ? safeServerName.slice(0, 128) : "Server");
     if (smallLogo.indexOf("https://") === 0) {
       activityPayload.smallImageKey = smallLogo;
       activityPayload.smallImageText = ("SA:MP World - " + safeOnline + "/" + safeMax + " Players").slice(0, 128);
     }
   } else if (serverLogo === "" && fallbackLarge.indexOf("https://") === 0) {
     activityPayload.largeImageKey = fallbackLarge;
-    activityPayload.largeImageText = safeServerName.length >= 2 ? safeServerName.slice(0, 128) : "SA:MP World";
+    activityPayload.largeImageText = locationText || (safeServerName.length >= 2 ? safeServerName.slice(0, 128) : "SA:MP World");
     if (smallLogo.indexOf("https://") === 0) {
       activityPayload.smallImageKey = smallLogo;
       activityPayload.smallImageText = ("SA:MP World - " + safeOnline + "/" + safeMax + " Players").slice(0, 128);
@@ -746,11 +769,53 @@ function setDiscordPlayingActivity(host, port, serverName, onlinePlayers, maxPla
   });
 }
 
+function startWeaponPolling() {
+  stopWeaponPolling();
+  const weaponPath = path.join(app.getPath("userData"), "perf-weapon.txt");
+  const zonePath = path.join(app.getPath("userData"), "perf-zone.txt");
+  const poll = () => {
+    if (!activeSession) return;
+    let changed = false;
+    try {
+      if (fs.existsSync(weaponPath)) {
+        const raw = fs.readFileSync(weaponPath, "utf8").trim();
+        const id = parseInt(raw, 10);
+        if (Number.isInteger(id) && id >= 0 && id <= 46 && id !== activeWeaponId) {
+          activeWeaponId = id;
+          changed = true;
+        }
+      }
+    } catch (err) { }
+    try {
+      if (fs.existsSync(zonePath)) {
+        const zone = fs.readFileSync(zonePath, "utf8").trim();
+        if (zone && zone !== activeZoneName) {
+          activeZoneName = zone;
+          changed = true;
+        }
+      }
+    } catch (err) { }
+    if (changed && lastActivityArgs && readConfig().discordRpcEnabled && !discordClearedByToggle) {
+      setDiscordPlayingActivity(...lastActivityArgs);
+    }
+  };
+  poll();
+  weaponPollTimer = setInterval(poll, 1500);
+}
+
+function stopWeaponPolling() {
+  if (weaponPollTimer) {
+    clearInterval(weaponPollTimer);
+    weaponPollTimer = null;
+  }
+}
+
 function startDiscordActivityAutoRefresh() {
   if (activityRefreshTimer) {
     clearInterval(activityRefreshTimer);
   }
   startCpuTempPolling();
+  startWeaponPolling();
 
   activityRefreshTimer = setInterval(async () => {
     if (!activeSession) {
@@ -795,18 +860,24 @@ function startDiscordActivityAutoRefresh() {
     }
 
     const normalizedPlayerName = session.playerName.toLowerCase();
-    const isPlayerListed =
-      Array.isArray(playersResult.players) &&
-      playersResult.players.some(
-        (player) => typeof player.name === "string" && player.name.toLowerCase() === normalizedPlayerName
-      );
+    const matchedPlayer = Array.isArray(playersResult.players)
+      ? playersResult.players.find(
+          (player) => typeof player.name === "string" && player.name.toLowerCase() === normalizedPlayerName
+        )
+      : null;
 
-    if (isPlayerListed) {
+    if (matchedPlayer) {
+      const nextId = typeof matchedPlayer.id === "number" ? matchedPlayer.id : null;
+      const idChanged = nextId !== activePlayerId;
+      activePlayerId = nextId;
       if (!hasSeenPlayerOnline) {
         writeJoinedFlag(); // Signals the in-game DLL that the splash overlay can close.
       }
       hasSeenPlayerOnline = true;
       playerMissCount = 0;
+      if (idChanged && lastActivityArgs && readConfig().discordRpcEnabled && !discordClearedByToggle) {
+        setDiscordPlayingActivity(...lastActivityArgs);
+      }
       return;
     }
 
@@ -1129,6 +1200,7 @@ function stopDiscordActivityAutoRefresh() {
     activityRefreshTimer = null;
   }
   stopCpuTempPolling();
+  stopWeaponPolling();
 }
 
 function clearDiscordActivity() {
@@ -1141,8 +1213,13 @@ function clearDiscordActivity() {
   activeSession = null;
   hasSeenPlayerOnline = false;
   sessionJoinedAt = null;
+  activePlayerId = null;
+  activeWeaponId = null;
+  activeZoneName = "";
   try {
     fs.rmSync(path.join(app.getPath("userData"), "perf-ping.txt"), { force: true });
+    fs.rmSync(path.join(app.getPath("userData"), "perf-weapon.txt"), { force: true });
+    fs.rmSync(path.join(app.getPath("userData"), "perf-zone.txt"), { force: true });
   } catch (err) { }
   stopDiscordActivityAutoRefresh();
 
@@ -2569,4 +2646,267 @@ ipcMain.handle("repair-launcher", async (event, payload) => {
   }
 
   return { success: true, message: "Repair selesai. Semua komponen berhasil dipulihkan." };
+});
+
+const SECURITY_MAX_FILE_SIZE = 20 * 1024 * 1024;
+const SECURITY_SKIP_EXTENSIONS = new Set([
+  ".img", ".txd", ".dff", ".ifp", ".col", ".mp3", ".wav", ".ogg",
+  ".bik", ".mpg", ".mpeg", ".avi", ".mp4", ".bmp", ".png", ".jpg",
+  ".jpeg", ".gif", ".ico", ".ttf", ".otf", ".gxt", ".dat", ".ipl",
+  ".ide", ".pak", ".cache", ".bin", ".pdb"
+]);
+const SECURITY_TRUSTED_BASENAMES = new Set([
+  "gta_sa.exe", "samp.exe", "samp.dll", "bass.dll", "rcon.exe",
+  "samp_debug.exe", "saworld-client.dll", "saworld-settings.dll",
+  "vorbis.dll", "vorbisfile.dll", "eax.dll", "ogg.dll",
+  "d3dx9_43.dll", "d3dx9_25.dll", "d3dx9_26.dll", "d3dx9_27.dll",
+  "moonloader.asi", "sampfuncs.asi", "sampfunc.asi"
+]);
+
+const SECURITY_WEBHOOK_RULES = [
+  { id: "discord_webhook", label: "Discord Webhook URL", severity: "high", regex: /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]{10,}/i },
+  { id: "telegram_bot", label: "Telegram Bot API", severity: "high", regex: /https?:\/\/api\.telegram\.org\/bot[0-9]{5,}:[A-Za-z0-9_-]{15,}/i },
+  { id: "slack_webhook", label: "Slack Webhook URL", severity: "high", regex: /https?:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/_-]{10,}/i },
+  { id: "guilded_webhook", label: "Guilded Webhook URL", severity: "high", regex: /https?:\/\/media\.guilded\.gg\/webhooks\/[A-Za-z0-9/_-]{10,}/i },
+  { id: "exfil_endpoint", label: "Suspicious exfiltration / IP logger URL", severity: "medium", regex: /https?:\/\/(?:www\.)?(?:pastebin\.com\/api|iplogger\.org|grabify\.link|[a-z0-9-]+\.ngrok(?:-free)?\.(?:io|app))/i }
+];
+
+const SECURITY_NET_PATTERN = /(?:InternetOpen(?:A|W)?|HttpSendRequest(?:A|W)?|InternetConnect(?:A|W)?|WinHttpOpen|WinHttpSendRequest|URLDownloadToFile(?:A|W)?|socket\.http|ssl\.https|requests\.post|fetch\(|XMLHttpRequest|curl_easy_perform|send_webhook|api\/webhooks\/|api\.telegram\.org\/bot)/i;
+const SECURITY_KEYLOG_PATTERN = /(?:GetAsyncKeyState|SetWindowsHookEx(?:A|W)?|WH_KEYBOARD_LL|WH_KEYBOARD|GetKeyboardState|GetKeyNameText)/i;
+const SECURITY_DIALOG_PATTERN = /(?:onShowDialog|onSendDialogResponse|sampSendDialogResponse|sampGetCurrentDialog|chatlog\.txt)/i;
+const SECURITY_STEALER_PATTERN = /(?:discord_token|keylogger|password_stealer|pwd_stealer|stealer|Login Data|wallet\.dat|Local Storage\\leveldb|sa-mp\.cfg)/i;
+
+function isPathInsideDirectory(targetPath, rootDir) {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function collectFilesRecursive(rootDir) {
+  const results = [];
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile()) {
+        results.push(fullPath);
+      }
+    }
+  }
+  return results;
+}
+
+function inspectFileForThreats(filePath, rootDir) {
+  const baseName = path.basename(filePath).toLowerCase();
+  const ext = path.extname(filePath).toLowerCase();
+  if (SECURITY_SKIP_EXTENSIONS.has(ext)) {
+    return { skipped: true, finding: null };
+  }
+
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch (err) {
+    return { skipped: true, finding: null };
+  }
+  if (!stat.isFile() || stat.size === 0 || stat.size > SECURITY_MAX_FILE_SIZE) {
+    return { skipped: true, finding: null };
+  }
+
+  let buffer;
+  try {
+    buffer = fs.readFileSync(filePath);
+  } catch (err) {
+    return { skipped: true, finding: null };
+  }
+
+  const content = buffer.toString("latin1");
+  const isTrusted = SECURITY_TRUSTED_BASENAMES.has(baseName);
+  const reasons = [];
+  let severity = "low";
+
+  const bumpSeverity = (next) => {
+    if (next === "high") severity = "high";
+    else if (next === "medium" && severity !== "high") severity = "medium";
+  };
+
+  for (const rule of SECURITY_WEBHOOK_RULES) {
+    if (rule.regex.test(content)) {
+      reasons.push(rule.label);
+      bumpSeverity(rule.severity);
+    }
+  }
+
+  if (!isTrusted) {
+    const hasNet = SECURITY_NET_PATTERN.test(content);
+    const hasKeylog = SECURITY_KEYLOG_PATTERN.test(content);
+    const hasDialog = SECURITY_DIALOG_PATTERN.test(content);
+    const hasStealer = SECURITY_STEALER_PATTERN.test(content);
+
+    if (hasKeylog && hasNet) {
+      reasons.push("Keylogger indicator (keyboard hook + network API)");
+      bumpSeverity("high");
+    } else if (hasDialog && hasNet && /https?:\/\//i.test(content)) {
+      reasons.push("Dialog/chatlog access with outbound HTTP request");
+      bumpSeverity("high");
+    } else if (hasStealer && hasNet) {
+      reasons.push("Credential stealer pattern with network API");
+      bumpSeverity("high");
+    } else if (hasKeylog && /WH_KEYBOARD_LL|SetWindowsHookEx/i.test(content)) {
+      reasons.push("Global keyboard hook detected");
+      bumpSeverity("medium");
+    }
+  }
+
+  if (reasons.length === 0) {
+    return { skipped: false, finding: null };
+  }
+
+  return {
+    skipped: false,
+    finding: {
+      filePath,
+      relativePath: path.relative(rootDir, filePath),
+      fileName: path.basename(filePath),
+      size: stat.size,
+      severity,
+      reasons
+    }
+  };
+}
+
+ipcMain.handle("scan-security", async () => {
+  const { gtaSaDirectory } = readConfig();
+  if (!gtaSaDirectory || !fs.existsSync(gtaSaDirectory)) {
+    return {
+      success: false,
+      message: "Directory GTA SA belum diatur atau tidak ditemukan."
+    };
+  }
+
+  const startedAt = Date.now();
+  const sendProgress = (payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("security-scan-progress", payload);
+    }
+  };
+
+  const files = collectFilesRecursive(gtaSaDirectory);
+  const totalFiles = files.length;
+  const findings = [];
+  let scannedFiles = 0;
+  let skippedFiles = 0;
+
+  for (let i = 0; i < totalFiles; i++) {
+    const filePath = files[i];
+    const result = inspectFileForThreats(filePath, gtaSaDirectory);
+    if (result.skipped) {
+      skippedFiles++;
+    } else {
+      scannedFiles++;
+      if (result.finding) {
+        findings.push(result.finding);
+      }
+    }
+
+    if (i % 40 === 0 || i === totalFiles - 1) {
+      const percent = totalFiles > 0 ? Math.round(((i + 1) / totalFiles) * 100) : 100;
+      sendProgress({
+        current: i + 1,
+        total: totalFiles,
+        percent,
+        file: path.relative(gtaSaDirectory, filePath)
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  findings.sort((a, b) => {
+    const rank = { high: 0, medium: 1, low: 2 };
+    return (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3);
+  });
+
+  writeLog(
+    "INFO",
+    "Security scan selesai: " + scannedFiles + " diperiksa, " + skippedFiles + " dilewati, " + findings.length + " temuan."
+  );
+
+  return {
+    success: true,
+    gtaSaDirectory,
+    totalFiles,
+    scannedFiles,
+    skippedFiles,
+    durationMs: Date.now() - startedAt,
+    findings
+  };
+});
+
+ipcMain.handle("quarantine-security-file", async (event, payload) => {
+  const filePath = payload && typeof payload.filePath === "string" ? payload.filePath : "";
+  const { gtaSaDirectory } = readConfig();
+  if (!gtaSaDirectory || !filePath || !isPathInsideDirectory(filePath, gtaSaDirectory)) {
+    return { success: false, message: "Path file tidak valid." };
+  }
+  if (!fs.existsSync(filePath)) {
+    return { success: false, message: "File tidak ditemukan." };
+  }
+  try {
+    const quarantineDir = path.join(app.getPath("userData"), "quarantine");
+    fs.mkdirSync(quarantineDir, { recursive: true });
+    const safeName = Date.now() + "-" + path.basename(filePath) + ".quarantined";
+    const destPath = path.join(quarantineDir, safeName);
+    try {
+      fs.renameSync(filePath, destPath);
+    } catch (renameErr) {
+      fs.copyFileSync(filePath, destPath);
+      fs.unlinkSync(filePath);
+    }
+    writeLog("WARN", "File dikarantina: " + filePath + " -> " + destPath);
+    return { success: true, quarantinedPath: destPath };
+  } catch (err) {
+    return { success: false, message: "Gagal mengkarantina file: " + err.message };
+  }
+});
+
+ipcMain.handle("delete-security-file", async (event, payload) => {
+  const filePath = payload && typeof payload.filePath === "string" ? payload.filePath : "";
+  const { gtaSaDirectory } = readConfig();
+  if (!gtaSaDirectory || !filePath || !isPathInsideDirectory(filePath, gtaSaDirectory)) {
+    return { success: false, message: "Path file tidak valid." };
+  }
+  if (!fs.existsSync(filePath)) {
+    return { success: false, message: "File tidak ditemukan." };
+  }
+  try {
+    fs.unlinkSync(filePath);
+    writeLog("WARN", "File mencurigakan dihapus: " + filePath);
+    return { success: true };
+  } catch (err) {
+    return { success: false, message: "Gagal menghapus file: " + err.message };
+  }
+});
+
+ipcMain.handle("open-file-location", async (event, payload) => {
+  const filePath = payload && typeof payload.filePath === "string" ? payload.filePath : "";
+  const { gtaSaDirectory } = readConfig();
+  if (!gtaSaDirectory || !filePath || !isPathInsideDirectory(filePath, gtaSaDirectory)) {
+    return { success: false, message: "Path file tidak valid." };
+  }
+  if (!fs.existsSync(filePath)) {
+    return { success: false, message: "File tidak ditemukan." };
+  }
+  shell.showItemInFolder(filePath);
+  return { success: true };
 });

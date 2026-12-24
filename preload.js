@@ -43,5 +43,14 @@ contextBridge.exposeInMainWorld("sampLauncher", {
   checkRepair: () => ipcRenderer.invoke("check-repair"),
   repairLauncher: () => ipcRenderer.invoke("repair-launcher"),
   onRepairProgress: (callback) =>
-    ipcRenderer.on("repair-progress", (event, data) => callback(data))
+    ipcRenderer.on("repair-progress", (event, data) => callback(data)),
+  scanSecurity: () => ipcRenderer.invoke("scan-security"),
+  onSecurityScanProgress: (callback) =>
+    ipcRenderer.on("security-scan-progress", (event, data) => callback(data)),
+  quarantineSecurityFile: (filePath) =>
+    ipcRenderer.invoke("quarantine-security-file", { filePath }),
+  deleteSecurityFile: (filePath) =>
+    ipcRenderer.invoke("delete-security-file", { filePath }),
+  openFileLocation: (filePath) =>
+    ipcRenderer.invoke("open-file-location", { filePath })
 });

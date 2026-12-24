@@ -1190,6 +1190,183 @@ body.theme-light .language-option-sub {
   color: #5b6472;
 }
 
+.security-progress-wrap {
+  margin-top: 12px;
+}
+
+.security-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: #8f96a3;
+  margin-bottom: 6px;
+}
+
+#security-progress-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.security-progress-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.security-progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3d985e, #63c785);
+  transition: width 0.15s ease;
+}
+
+.security-results-list {
+  margin-top: 12px;
+  max-height: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.security-finding-item {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background-color: #141820;
+  border: 1px solid #282d38;
+}
+
+.security-finding-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.security-finding-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e4e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.security-badge {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.security-badge--high {
+  background-color: rgba(235, 87, 87, 0.16);
+  color: #f07d7d;
+}
+
+.security-badge--medium {
+  background-color: rgba(232, 196, 108, 0.16);
+  color: #e8c46c;
+}
+
+.security-finding-path {
+  font-size: 11px;
+  color: #7c8290;
+  word-break: break-all;
+  margin-bottom: 4px;
+}
+
+.security-finding-reasons {
+  font-size: 11px;
+  color: #b4bcc9;
+  margin-bottom: 8px;
+}
+
+.security-finding-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.security-action-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+  border-radius: 6px;
+  border: 1px solid #2c3340;
+  background-color: #1b202b;
+  color: #d6dce6;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.security-action-btn:hover {
+  background-color: #242b3a;
+  border-color: #3d4658;
+}
+
+.security-action-btn--danger {
+  color: #f07d7d;
+  border-color: rgba(235, 87, 87, 0.35);
+}
+
+.security-action-btn--danger:hover {
+  background-color: rgba(235, 87, 87, 0.15);
+}
+
+.security-clean-state {
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: #63c785;
+  background-color: rgba(61, 152, 94, 0.1);
+  border: 1px solid rgba(61, 152, 94, 0.25);
+  text-align: center;
+}
+
+body.theme-light .security-progress-bar {
+  background-color: rgba(15, 23, 42, 0.08);
+}
+
+body.theme-light .security-finding-item {
+  background-color: #f4f6fa;
+  border-color: #d6dce6;
+}
+
+body.theme-light .security-finding-name {
+  color: #111827;
+}
+
+body.theme-light .security-finding-path,
+body.theme-light .security-progress-meta {
+  color: #5b6472;
+}
+
+body.theme-light .security-finding-reasons {
+  color: #374151;
+}
+
+body.theme-light .security-action-btn {
+  background-color: #ffffff;
+  border-color: #cfd6e2;
+  color: #1f2937;
+}
+
+body.theme-light .security-action-btn:hover {
+  background-color: #edf1f7;
+}
+
+body.theme-light .security-action-btn--danger {
+  color: #b91c1c;
+  border-color: rgba(185, 28, 28, 0.3);
+}
+
 .modal-actions--settings {
   margin-top: 22px;
   justify-content: flex-end;

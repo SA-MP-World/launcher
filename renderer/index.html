@@ -430,6 +430,7 @@
       <div class="settings-tabs" role="tablist">
         <button id="settings-tab-general" class="settings-tab-btn active" type="button" data-settings-tab="general">Umum</button>
         <button id="settings-tab-language" class="settings-tab-btn" type="button" data-settings-tab="language">Bahasa</button>
+        <button id="settings-tab-security" class="settings-tab-btn" type="button" data-settings-tab="security">Keamanan</button>
         <button id="settings-tab-maintenance" class="settings-tab-btn" type="button" data-settings-tab="maintenance">Pemeliharaan</button>
       </div>
 
@@ -458,6 +459,30 @@
               <span class="language-option-sub">Bahasa Inggris</span>
             </button>
           </div>
+        </div>
+      </div>
+
+      <div class="settings-tab-panel" data-settings-panel="security">
+        <div class="security-section">
+          <div class="repair-card">
+            <div class="repair-card__info">
+              <div>
+                <div id="security-title-text" class="repair-card__title">Pemindai Keamanan GTA SA</div>
+                <div id="security-status-text" class="repair-card__desc">Periksa keylogger &amp; webhook mencurigakan di folder GTA SA</div>
+              </div>
+            </div>
+            <button id="security-scan-btn" class="btn-repair" type="button">Scan Sekarang</button>
+          </div>
+          <div id="security-progress-wrap" class="security-progress-wrap" style="display: none;">
+            <div class="security-progress-meta">
+              <span id="security-progress-file">Memindai...</span>
+              <span id="security-progress-percent">0%</span>
+            </div>
+            <div class="security-progress-bar">
+              <div id="security-progress-fill" class="security-progress-fill"></div>
+            </div>
+          </div>
+          <div id="security-results-list" class="security-results-list" style="display: none;"></div>
         </div>
       </div>
 
